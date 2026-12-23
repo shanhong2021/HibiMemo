@@ -14,9 +14,9 @@
 
 ## 立即使用
 
-- **从 GitHub 下载**：[Releases 里的便携版 `HibiMemo-1.0.0-win-x64.exe`](https://github.com/shanhong2021/HibiMemo/releases/latest)（约 280 MB，已内含离线 Whisper 语音模型，双击即用，无需安装）。仓库已公开，任何人都能查看源码和下载 Release。
+- **从 GitHub 下载**：[Releases 里的便携版 `HibiMemo-1.0.2-win-x64.exe`](https://github.com/shanhong2021/HibiMemo/releases/latest)（约 280 MB，已内含离线 Whisper 语音模型，双击即用，无需安装）。仓库已公开，任何人都能查看源码和下载 Release。
 - **桌面上已经有图标**：双击桌面上的 **HibiMemo** 快捷方式即可（程序在 `C:\Users\hong\HibiMemo\`；D 盘 `D:\SelfMadeApps\HibiMemo\` 还有一份完整归档，路径全英文）。
-- **便携版**：也可以直接双击 `dist\HibiMemo-1.0.0-win-x64.exe`，无需安装；数据都保存在 `%APPDATA%\HibiMemo\hibi-data.json`（两种方式共用同一份数据）。
+- **便携版**：也可以直接双击 `dist\HibiMemo-1.0.2-win-x64.exe`，无需安装；数据都保存在 `%APPDATA%\HibiMemo\hibi-data.json`（两种方式共用同一份数据）。
 - **源码运行**：需要 Node.js 18+，在项目根目录执行 `npm install` 后执行 `npm start`。源码仓库不包含 `resources/whisper/`（约 198 MB 的离线语音识别模型与 `whisper-cli`，超过 GitHub 单文件 100 MB 限制）——只想要语音输入请直接下载上面的 Release 便携版；从源码运行如需语音输入，自备 whisper.cpp 的 `small` 模型（`ggml-small-q5_1.bin`）放到 `resources/whisper/model/`。
 - **找不到窗口时**：看任务栏右下角 `^` 里的小图标（便签图标），左键点一下就会显示；右键可切换「总在最前 / 贴在桌面 / 设置 / 退出」。
 
@@ -232,7 +232,7 @@ npm run test:brief     # 早安播报：日期 → 待办 → 存货 → 天气�
 npm run test:voice     # 语音输入全流程
 npm run test:calendar  # 日历收起 / 展开 + 日本日历 ⇄ 中国老黄历（22 项）
 node scripts/e2e-packaged.js   # 对 dist/win-unpacked 打包版的冒烟检查（11 项，含默认软萌童声 + 日语）
-npm run dist           # 重新打包便携版 dist/HibiMemo-1.0.0-win-x64.exe
+npm run dist           # 重新打包便携版 dist/HibiMemo-1.0.2-win-x64.exe
 ```
 
 - E2E 基于 `playwright-core` 驱动 Electron；`HIBI_USER_DATA` 可隔离测试数据，`HIBI_TEST_NOW` 固定测试时钟，`HIBI_TTS_DRY=1` 让语音只写日志不发声，`HIBI_DISABLE_MORNING=1` 关闭早安播报，`HIBI_DISABLE_AUTOSTART=1` 不写开机启动项。
