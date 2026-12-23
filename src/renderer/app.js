@@ -856,12 +856,23 @@
       const ruleLabel = repeatLabelOf(note);
       const rep = document.createElement('span');
       rep.className = 'repeat-tag';
-      rep.title = '定期任务「' + ruleLabel + '」：到日子会自动变成今日待办。今天做完了点 Done，只划掉今天这一次，明天 / 下次会自动接着提醒，不用重新输入。想彻底删掉，点下面的小垃圾桶';
+      rep.title = '定期任务「' + ruleLabel + '」：点 Done 只划掉今天这一次，明天 / 下次还会自动提醒；不想再提醒请点旁边的「不再提醒」';
       rep.innerHTML = ICON_REPEAT_SMALL;
       const txt = document.createElement('span');
       txt.textContent = ruleLabel;
       rep.appendChild(txt);
       meta.appendChild(rep);
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'repeat-delete-btn';
+      stopBtn.textContent = '不再提醒';
+      stopBtn.title = '彻底删除这个定期任务，以后不再提醒（点 Done 只划掉今天，明天 / 下次还会自动提醒）';
+      stopBtn.setAttribute('aria-label', '删除定期任务，以后不再提醒');
+      stopBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        handleDeleteSeries(note.id, card);
+      });
+      meta.appendChild(stopBtn);
     }
     if (sd.rel === 'yesterday') {
       const tag = document.createElement('span');
@@ -1137,6 +1148,12 @@
     if (!note) return;
     const recurring = Boolean(repeatRuleOf(note));
     const when = occDate || note.date;
+    // Repeatedly clicking Done must not tick off future days/months and push the
+    // card further into the future; tell the user how to stop the series instead.
+    if (recurring && when > state.today) {
+      showToast('这是未来的定期任务，还不能提前划掉；不想再提醒请点「不再提醒」', 'error', { duration: 4500 });
+      return;
+    }
     const start = performance.now();
     card.classList.add('is-completing');
     btn.disabled = true;
@@ -1154,7 +1171,7 @@
       card.classList.remove('is-completing');
       btn.disabled = false;
       if (label) label.textContent = 'Done';
-      showToast(recurring ? '没能记下这一次，请再试一次' : '没能删掉这张便签，请再试一次', 'error');
+      showToast((recurring && res && res.error) || (recurring ? '没能记下这一次，请再试一次' : '没能删掉这张便签，请再试一次'), 'error', { duration: 4500 });
       return;
     }
     const wait = Math.max(0, 270 - (performance.now() - start));
@@ -1171,7 +1188,7 @@
       const rule = repeatRuleOf(note);
       const nextOcc = rule ? visibleOccurrenceDate(note, rule, state.today) : null;
       const head = when === state.today ? '今天这一次记下啦' : '记下了 ' + shortDate(when).chip + ' 这一次';
-      showToast('Done！' + head + (nextOcc && nextOcc !== when ? ' · ' + recurringNextPhrase(nextOcc) : ''), 'ok', {
+      showToast('Done！' + head + (nextOcc && nextOcc !== when ? ' · ' + recurringNextPhrase(nextOcc) : '') + ' · 不想再提醒请点「不再提醒」', 'ok', {
         actionLabel: '撤销',
         duration: 6500,
         undo: { id, date: when },
@@ -1222,7 +1239,7 @@
     if (state.editingId === id) state.editingId = null;
     if (state.colorNoteId === id) closeColorPopover();
     renderNotes({ keepScroll: true });
-    showToast('已删除这个定期便签，以后不再提醒（只想划掉今天，点 Done 就会自动排到下一次）', 'ok', {
+    showToast('已删除这个定期便签，以后不再提醒', 'ok', {
       actionLabel: '撤销',
       duration: 6500,
       undo: { note: res.note, index: res.index },

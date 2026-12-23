@@ -12,7 +12,7 @@ fs.mkdirSync(shots, { recursive: true });
 fs.rmSync(dataDir, { recursive: true, force: true });
 fs.mkdirSync(dataDir, { recursive: true });
 
-const env = Object.assign({}, process.env, { HIBI_USER_DATA: dataDir, HIBI_DISABLE_AUTOSTART: '1', HIBI_DISABLE_MORNING: '1', HIBI_DISABLE_WEATHER: '1' });
+const env = Object.assign({}, process.env, { HIBI_USER_DATA: dataDir, HIBI_DISABLE_AUTOSTART: '1', HIBI_DISABLE_MORNING: '1', HIBI_DISABLE_WEATHER: '1', HIBI_TEST_NOW: '2026-12-23T10:00:00' });
 delete env.ELECTRON_RUN_AS_NODE;
 
 const results = [];
@@ -106,7 +106,7 @@ async function waitCount(page, n) {
       clockFs: fs('dockClock'), dateFs: fs('dockDateText'), weatherFs: fs('dockWeatherText'), humFs: fs('dockHumidityText'),
     };
   });
-  const nowD = new Date();
+  const nowD = new Date(env.HIBI_TEST_NOW);
   const dockWeek = ['日', '一', '二', '三', '四', '五', '六'];
   assert.strictEqual(dock.date, (nowD.getMonth() + 1) + '月' + nowD.getDate() + '日 周' + dockWeek[nowD.getDay()]);
   assert.ok(/^\d{2}:\d{2}$/.test(dock.clock), 'clock HH:MM: ' + dock.clock);

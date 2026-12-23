@@ -322,7 +322,7 @@ async function testMonthEndJourney() {
 
   await page.locator(REP_SEL + ' .done-btn').click();
   toast = await waitToast(page, /下次/);
-  assert.strictEqual(toast, 'Done！今天这一次记下啦 · ' + nextPhrase('2027-01-31', '2026-12-31'));
+  assert.ok(toast.startsWith('Done！今天这一次记下啦 · ' + nextPhrase('2027-01-31', '2026-12-31')), toast);
   await page.waitForFunction(() => {
     const el = document.querySelector('.note[data-repeat="monthly-last"]');
     return el && el.classList.contains('is-future') && el.querySelector('.date-badge').textContent.trim() === '2027/1/31 · 日';
@@ -365,7 +365,7 @@ async function testMonthEndJourney() {
 
   await page.locator(REP_SEL + ' .done-btn').click();
   toast = await waitToast(page, /记下了/);
-  assert.strictEqual(toast, 'Done！记下了 昨天 · 12/31 这一次 · ' + nextPhrase('2027-01-31', '2027-01-01'));
+  assert.ok(toast.startsWith('Done！记下了 昨天 · 12/31 这一次 · ' + nextPhrase('2027-01-31', '2027-01-01')), toast);
   await page.waitForFunction(() => {
     const el = document.querySelector('.note[data-repeat="monthly-last"]');
     return el && el.classList.contains('is-future') && el.querySelector('.date-badge').textContent.trim() === '1/31 · 日';
@@ -399,7 +399,7 @@ async function testMonthEndJourney() {
   assert.strictEqual(c.color, 'rgb(255, 130, 121)');
   await page.locator(REP_SEL + ' .done-btn').click();
   toast = await waitToast(page, /下次/);
-  assert.strictEqual(toast, 'Done！今天这一次记下啦 · ' + nextPhrase('2027-02-28', '2027-01-31'));
+  assert.ok(toast.startsWith('Done！今天这一次记下啦 · ' + nextPhrase('2027-02-28', '2027-01-31')), toast);
   await page.waitForFunction(() => {
     const el = document.querySelector('.note[data-repeat="monthly-last"]');
     return el && el.classList.contains('is-future') && el.querySelector('.date-badge').textContent.trim() === '2/28 · 日';
@@ -430,7 +430,7 @@ async function testMonthEndJourney() {
   assert.strictEqual(c.badge, '今天 · 2/28');
   await page.locator(REP_SEL + ' .done-btn').click();
   toast = await waitToast(page, /下次/);
-  assert.strictEqual(toast, 'Done！今天这一次记下啦 · ' + nextPhrase('2027-03-31', '2027-02-28'));
+  assert.ok(toast.startsWith('Done！今天这一次记下啦 · ' + nextPhrase('2027-03-31', '2027-02-28')), toast);
   await page.waitForFunction(() => {
     const el = document.querySelector('.note[data-repeat="monthly-last"]');
     return el && el.classList.contains('is-future') && el.querySelector('.date-badge').textContent.trim() === '3/31 · 水';
@@ -623,7 +623,8 @@ async function testDailyDoneRollsOver() {
   // Tick Done today -> series stays, card rolls to tomorrow, toast says so clearly
   await page.locator('.note[data-repeat="daily"] .done-btn').click();
   let toast = await waitToast(page, /明天/);
-  assert.strictEqual(toast, 'Done！今天这一次记下啦 · 明天 12/24 还会自动提醒');
+  assert.ok(toast.startsWith('Done！今天这一次记下啦 · 明天 12/24 还会自动提醒'), toast);
+  assert.ok(toast.includes('不再提醒'), toast);
   await page.waitForFunction(() => {
     const el = document.querySelector('.note[data-repeat="daily"]');
     return el && el.classList.contains('is-tomorrow') && el.querySelector('.date-badge').textContent.trim() === '明天 · 12/24';
@@ -652,7 +653,7 @@ async function testDailyDoneRollsOver() {
   // Done again -> rolls to 12/25
   await page.locator('.note[data-repeat="daily"] .done-btn').click();
   toast = await waitToast(page, /明天/);
-  assert.strictEqual(toast, 'Done！今天这一次记下啦 · 明天 12/25 还会自动提醒');
+  assert.ok(toast.startsWith('Done！今天这一次记下啦 · 明天 12/25 还会自动提醒'), toast);
   await page.waitForFunction(() => {
     const el = document.querySelector('.note[data-repeat="daily"]');
     return el && el.classList.contains('is-tomorrow') && el.querySelector('.date-badge').textContent.trim() === '明天 · 12/25';
@@ -661,12 +662,35 @@ async function testDailyDoneRollsOver() {
   assert.deepStrictEqual(notes.find((n) => n.text === '每天早上9点泡发黑木耳').doneOn, ['2026-12-23', '2026-12-24']);
   ok('第二天再点 Done：只划掉 12/24，卡片继续顺延到「明天 · 12/25」');
 
-  // If the user really wants it gone, the small trash deletes the whole series (with a hint in the toast)
-  await page.locator('.note[data-repeat="daily"] .tool-trash').click();
+  // Clicking Done again on tomorrow's card must NOT tick off future days.
+  await page.locator('.note[data-repeat="daily"] .done-btn').click();
+  toast = await waitToast(page, /未来的定期任务/);
+  assert.ok(toast.includes('不再提醒'), toast);
+  notes = await notesState(page);
+  assert.deepStrictEqual(notes.find((n) => n.text === '每天早上9点泡发黑木耳').doneOn, ['2026-12-23', '2026-12-24']);
+  assert.ok(await page.locator('.note[data-repeat="daily"]').count() === 1, 'card still exists');
+  ok('连点 Done 不会再往后划掉未来日期，并提示点「不再提醒」彻底删除');
+
+  // Prominent labelled button deletes the whole series.
+  const stopBtn = page.locator('.note[data-repeat="daily"] .repeat-delete-btn');
+  assert.strictEqual(await stopBtn.textContent(), '不再提醒');
+  await stopBtn.click();
   toast = await waitToast(page, /已删除这个定期便签/);
-  assert.ok(toast.includes('点 Done'), 'delete toast should explain Done rolls over: ' + toast);
   await page.waitForFunction(() => document.querySelectorAll('.note[data-repeat="daily"]').length === 0, null, { timeout: 6000 });
-  ok('小垃圾桶才是删除整个定期：提示「只想划掉今天，点 Done 就会自动排到下一次」');
+  notes = await notesState(page);
+  assert.strictEqual(notes.some((n) => n.text === '每天早上9点泡发黑木耳'), false, 'template removed from store');
+  ok('点「不再提醒」彻底删除整个每日定期，以后不再弹出');
+
+  // Monthly recurring series can be deleted the same way (and never comes back).
+  await page.fill('#noteInput', '每个月的最后一天交健康保险');
+  await page.click('#btnAdd');
+  await page.waitForFunction(() => document.querySelectorAll('.note[data-repeat="monthly-last"]').length === 1, null, { timeout: 6000 });
+  await page.locator('.note[data-repeat="monthly-last"] .repeat-delete-btn').click();
+  await page.waitForFunction(() => document.querySelectorAll('.note[data-repeat="monthly-last"]').length === 0, null, { timeout: 6000 });
+  notes = await notesState(page);
+  assert.strictEqual(notes.some((n) => n.repeat === 'monthly-last'), false, 'monthly template removed');
+  ok('每月最后一天等定期任务同样可以通过「不再提醒」彻底删除');
+
   assert.deepStrictEqual(errors, [], 'renderer errors: ' + errors.join(' | '));
   await app.close();
 }

@@ -288,12 +288,16 @@ class Store {
   }
 
   _seed() {
-    const now = new Date();
+    const forced = process.env.HIBI_TEST_NOW;
+    const now = forced && Number.isFinite(Date.parse(forced)) ? new Date(Date.parse(forced)) : new Date();
+    const realNow = Date.now();
     const today = dateKey(now);
     const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 18, 30, 0, 0);
     const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
     const iso = (t) => new Date(t).toISOString();
-    const minutesAgo = (m) => iso(now.getTime() - m * 60000);
+    // Creation timestamps follow the real clock so seeded notes always predate
+    // anything the user adds during a test with a pinned HIBI_TEST_NOW clock.
+    const minutesAgo = (m) => iso(realNow - m * 60000);
 
     this.data.notes = [
       {
