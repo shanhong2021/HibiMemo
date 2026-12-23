@@ -642,7 +642,7 @@
     els.calBody.hidden = !open;
     els.calToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     els.calToggleHint.textContent = open ? '收起日历' : '展开日历';
-    els.calToggle.title = '点一下' + (open ? '收起' : '展开') + '日历（日本日历 / 中国老黄历）';
+    els.calToggle.title = '点一下' + (open ? '收起' : '展开') + '日历（日本日历 / 中国老黄历）；按住日历任意位置拖动可移动便签';
   }
 
   function toggleCalendar() {
@@ -3036,11 +3036,16 @@
     // (cards, note text, dock, gaps …) and move. Buttons, inputs, popovers and the resize
     // grip keep their own behaviour; a plain click without movement never moves the window.
     const DRAG_EXEMPT = 'button, a, input, textarea, select, option, label, [contenteditable="true"], [contenteditable=""], [data-no-drag], .settings-panel, .sheet-backdrop, .color-popover, .toast, .resize-grip, .note-edit, .brand-sub';
+    // The calendar is almost entirely made of buttons (the slim toggle bar, mode tabs, month
+    // arrows, day cells). A plain click must still reach them, but holding anywhere in the
+    // calendar has to move the window — only real text inputs / popovers stay exempt there.
+    const DRAG_EXEMPT_IN_CALENDAR = 'input, textarea, select, option, [contenteditable="true"], [contenteditable=""], [data-no-drag], .settings-panel, .sheet-backdrop, .color-popover, .toast, .resize-grip, .note-edit';
     let dragState = null;
     let suppressClickUntil = 0;
     const dragExempt = (target, e) => {
       if (!target || typeof target.closest !== 'function') return true;
-      if (target.closest(DRAG_EXEMPT)) return true;
+      const inCalendar = !!target.closest('.calendar-card');
+      if (target.closest(inCalendar ? DRAG_EXEMPT_IN_CALENDAR : DRAG_EXEMPT)) return true;
       // don't steal the vertical scrollbar of the scrolling stack
       if (target.classList && target.classList.contains('stack') && e.offsetX > target.clientWidth) return true;
       if (state.editingBrand || state.editingId) return true;

@@ -373,6 +373,70 @@ function unitChecks() {
   await page.waitForFunction((v) => document.querySelector('.stock-item').dataset.count !== v, countBefore, { timeout: 4000 });
   ok('拖动后按钮照常可点（+ 补货生效）');
 
+  // ---------- calendar block: holding ANYWHERE in it (all those buttons too) moves the window ----------
+  await page.click('#tabNotes');
+  await page.evaluate(() => window.hibi.resetWindowPosition());
+  await sleep(420);
+  assert.strictEqual(await page.locator('#calBody').isVisible(), false);
+  pos = await winPos(page);
+  start = await centerOf(page, '#calToggle');
+  await dragFrom(page, start, -36, 0, { selector: '#calToggle' });
+  after = await winPos(page);
+  console.log('    folded calendar bar drag:', JSON.stringify(pos), '→', JSON.stringify(after));
+  assert.ok(Math.abs(after.x - pos.x + 36) <= 2 && after.y === pos.y, 'folded calendar bar drag delta expected ~(-36,0), got ' + (after.x - pos.x) + ',' + (after.y - pos.y));
+  assert.strictEqual(await page.locator('#calBody').isVisible(), false);
+  ok('收起时按住日历那一栏也能移动便签，且不会误展开');
+
+  await page.click('#calToggle');
+  await page.waitForSelector('#calBody:not([hidden])');
+  const footBefore = await page.locator('#calFootDate').textContent();
+  const ymBefore = await page.locator('#calYM').textContent();
+  ok('点一下日历栏照常展开月历');
+
+  pos = await winPos(page);
+  start = await centerOf(page, '#calToggle');
+  await dragFrom(page, start, 36, 0, { selector: '#calToggle' });
+  after = await winPos(page);
+  console.log('    open calendar bar drag:', JSON.stringify(pos), '→', JSON.stringify(after));
+  assert.ok(Math.abs(after.x - pos.x - 36) <= 2 && after.y === pos.y, 'open calendar bar drag delta expected ~(+36,0), got ' + (after.x - pos.x) + ',' + (after.y - pos.y));
+  assert.strictEqual(await page.locator('#calBody').isVisible(), true);
+  ok('展开后按住日历栏也能移动便签，且不会误收起');
+
+  pos = await winPos(page);
+  const cellSel = '#calGrid .cal-cell:nth-child(10)';
+  start = await centerOf(page, '#calModeCn');
+  await dragFrom(page, start, -34, 0, { selector: '#calModeCn' });
+  after = await winPos(page);
+  assert.ok(Math.abs(after.x - pos.x + 34) <= 2, 'mode tab drag delta expected ~(-34,0), got ' + (after.x - pos.x) + ',' + (after.y - pos.y));
+  assert.strictEqual(await page.locator('#calendarCard').getAttribute('data-cal-mode'), 'jp');
+  ok('按住「中国老黄历」标签拖动：窗口移动，但不会误切日历模式');
+
+  pos = await winPos(page);
+  const cell = page.locator(cellSel);
+  await cell.scrollIntoViewIfNeeded();
+  const cellBox = await cell.boundingBox();
+  assert.ok(cellBox && cellBox.width > 0 && cellBox.height > 0, 'calendar day cell should be visible');
+  const cellStart = { x: Math.round(cellBox.x + cellBox.width / 2), y: Math.round(cellBox.y + cellBox.height / 2) };
+  await dragFrom(page, cellStart, 34, 0, { selector: cellSel });
+  after = await winPos(page);
+  console.log('    day cell drag:', JSON.stringify(pos), '→', JSON.stringify(after));
+  assert.ok(Math.abs(after.x - pos.x - 34) <= 2, 'day cell drag delta expected ~(+34,0), got ' + (after.x - pos.x) + ',' + (after.y - pos.y));
+  assert.strictEqual(await page.locator('#calFootDate').textContent(), footBefore);
+  ok('按住日期格拖动：窗口移动，不会误选日期 / 筛选便签');
+
+  // plain clicks inside the calendar still behave normally
+  await sleep(420);
+  pos = await winPos(page);
+  await page.click('#calNext');
+  await page.waitForFunction((prev) => document.getElementById('calYM').textContent !== prev, ymBefore);
+  after = await winPos(page);
+  assert.deepStrictEqual(after, pos, 'plain click on 下个月 must not move the window');
+  const ymNext = await page.locator('#calYM').textContent();
+  ok('日历里点一下「下个月」照常翻月 ' + ymBefore.trim() + ' → ' + ymNext.trim() + '，窗口不动');
+  await page.click('#calToggle');
+  await page.waitForSelector('#calBody', { state: 'hidden' });
+  ok('再点一下日历栏照常收起');
+
   // ---------- resize grip still resizes instead of moving ----------
   await page.click('#tabNotes');
   await page.evaluate(() => window.hibi.resetWindowPosition());
