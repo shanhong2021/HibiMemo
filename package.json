@@ -1,7 +1,7 @@
 {
   "name": "hibi-memo",
   "productName": "HibiMemo",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "贴在 Windows 桌面上的日式冰箱便签 HibiMemo",
   "main": "src/main/main.js",
   "author": "HibiMemo",

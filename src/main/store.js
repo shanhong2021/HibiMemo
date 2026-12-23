@@ -345,19 +345,25 @@ class Store {
   // Monotonic per-item revision. Each mutation bumps the global counter so merge
   // order does not depend on the two computers having perfectly synced clocks.
   _bump() {
-    this.data.rev = Math.max(Number(this.data.rev) || 0, this._maxRev()) + 1;
+    this.data.rev = this._globalRev() + 1;
     return this.data.rev;
   }
 
   _maxRev() {
-    let max = 0;
-    for (const list of [this.data.notes, this.data.inventory]) {
-      for (const item of Array.isArray(list) ? list : []) {
-        max = Math.max(max, Number(item && item.rev) || 0);
-      }
+    return cloud.maxRev(this.data);
+  }
+
+  // Include the cloud file and any conflict copies so a local edit (especially a
+  // delete tombstone) always gets a revision higher than everything on the other
+  // computer, even if this machine has not reloaded the latest remote change yet.
+  _globalRev() {
+    let max = Math.max(Number(this.data.rev) || 0, this._maxRev());
+    const sources = [cloud.readJson(this.file)];
+    if (this.cloudDir) {
+      for (const copy of cloud.findConflictCopies(this.cloudDir)) sources.push(cloud.readJson(copy));
     }
-    for (const t of Array.isArray(this.data.tombstones) ? this.data.tombstones : []) {
-      max = Math.max(max, Number(t && t.rev) || 0);
+    for (const src of sources) {
+      if (src) max = Math.max(max, cloud.maxRev(src));
     }
     return max;
   }
@@ -393,7 +399,7 @@ class Store {
       bounds: this.data.settings.bounds || null,
     });
     merged.settingsUpdatedAt = this.data.settingsUpdatedAt || new Date().toISOString();
-    merged.rev = Math.max(Number(this.data.rev) || 0, Number(merged.rev) || 0);
+    merged.rev = Math.max(Number(this.data.rev) || 0, cloud.maxRev(merged));
     this.data = this._sanitizeData(merged);
   }
 
@@ -445,7 +451,7 @@ class Store {
     merged.settings = Object.assign({}, merged.settings, {
       bounds: this.data.settings.bounds || null,
     });
-    merged.rev = Math.max(Number(this.data.rev) || 0, Number(merged.rev) || 0);
+    merged.rev = Math.max(Number(this.data.rev) || 0, cloud.maxRev(merged));
     merged = this._sanitizeData(merged);
     const before = JSON.stringify(this.data);
     const after = JSON.stringify(merged);

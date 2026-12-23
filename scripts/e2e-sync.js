@@ -125,6 +125,34 @@ async function waitFor(fn, label, timeout = 7000) {
   assert.ok(unitStore.data.notes.some((n) => n.text === '冲突副本便签'));
   ok('外部更新不回写、冲突副本合并后自动清理（避免 OneDrive 反复冲突）');
 
+  // Regression: deleting a note created by the other computer at a higher rev
+  // must produce a yet-higher tombstone rev, so the other computer does NOT
+  // treat the note as newer and resurrect it. Reproduces "删除同步不过去".
+  const revDir = path.join(base, 'rev-store');
+  const revCloud = path.join(revDir, 'cloud');
+  fs.mkdirSync(revCloud, { recursive: true });
+  const revFile = path.join(revCloud, 'hibi-data.json');
+  const pcB = new Store(revDir, revFile, revCloud);
+  const pcA = new Store(revDir, revFile, revCloud);
+  for (let i = 0; i < 12; i++) {
+    const tmp = pcB.addNote({ text: 'tmp' + i, date: '2026-12-23' });
+    pcB.deleteNote(tmp.note.id);
+  }
+  const remoteNote = pcB.addNote({ text: '你好', date: '2026-12-23' });
+  assert.ok(remoteNote.note.rev > 20);
+  // A has reloaded the note but its in-memory global rev is stale relative to
+  // remote edits; deleting must still outrank the note on both machines.
+  pcA.reloadFromDisk();
+  pcA.deleteNote(remoteNote.note.id);
+  const delTombstone = pcA.data.tombstones.slice(-1)[0];
+  assert.ok(delTombstone.rev > remoteNote.note.rev, 'delete tombstone rev must exceed the note rev');
+  pcA.addNote({ text: 'abc', date: '2026-12-23' });
+  pcB.reloadFromDisk();
+  assert.strictEqual(pcB.data.notes.some((n) => n.text === '你好'), false, 'deleted note must not resurrect on the other machine');
+  assert.ok(pcB.data.notes.some((n) => n.text === 'abc'), 'subsequent new note still syncs');
+  assert.ok(cloud.mergeData(pcB.data, cloud.readJson(revFile)).rev >= delTombstone.rev, 'global rev propagates through merges');
+  ok('高 rev 远端便签在本机删除后不再复活，且后续新增正常同步');
+
   // Pre-seed both machines with identical cloud config pointing to one shared folder.
   const cfg = { mode: 'cloud', provider: 'onedrive', cloudDir };
   cloud.writeCloudConfig(dirA, cfg);

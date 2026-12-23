@@ -125,8 +125,33 @@ function cleanTombstones(list) {
     }
   }
   return Array.from(byId.values())
-    .sort((a, b) => a.deletedAt - b.deletedAt)
+    .sort((a, b) => (Date.parse(a.deletedAt) || 0) - (Date.parse(b.deletedAt) || 0))
     .slice(-TOMBSTONE_LIMIT);
+}
+
+// True when an item was edited *after* a delete tombstone (i.e. a restore).
+// Revisions take priority over wall-clock time; on equal revisions the delete
+// wins, because a deletion and a same-revision edit can only come from two
+// branches that diverged, and dropping the item is the safe direction.
+function isNewerThanTombstone(item, ts, tRev) {
+  if (!item) return false;
+  const itemRev = Number(item.rev) || 0;
+  if (itemRev || tRev) return itemRev > tRev;
+  return (Date.parse(item.updatedAt) || 0) > ts;
+}
+
+function maxRev(data) {
+  if (!data || typeof data !== 'object') return 0;
+  let max = Number(data.rev) || 0;
+  for (const list of [data.notes, data.inventory]) {
+    for (const item of Array.isArray(list) ? list : []) {
+      max = Math.max(max, Number(item && item.rev) || 0);
+    }
+  }
+  for (const t of Array.isArray(data.tombstones) ? data.tombstones : []) {
+    max = Math.max(max, Number(t && t.rev) || 0);
+  }
+  return max;
 }
 
 function newestTimestamp(list) {
@@ -142,9 +167,12 @@ function mergeById(aList, bList, tombstones, kind) {
   const byId = new Map();
   const deleted = new Map();
   for (const t of tombstones) {
-    if (t.kind === kind) {
-      const ts = typeof t.deletedAt === 'number' ? t.deletedAt : (Date.parse(t.deletedAt) || 0);
-      deleted.set(t.id, ts);
+    if (t.kind !== kind) continue;
+    const ts = typeof t.deletedAt === 'number' ? t.deletedAt : (Date.parse(t.deletedAt) || 0);
+    const rev = Number(t.rev) || 0;
+    const prev = deleted.get(t.id);
+    if (!prev || rev > prev.rev || (rev === prev.rev && ts > prev.ts)) {
+      deleted.set(t.id, { ts, rev });
     }
   }
   const put = (item) => {
@@ -172,9 +200,9 @@ function mergeById(aList, bList, tombstones, kind) {
   };
   for (const it of Array.isArray(aList) ? aList : []) put(it);
   for (const it of Array.isArray(bList) ? bList : []) put(it);
-  for (const [id, ts] of deleted) {
+  for (const [id, t] of deleted) {
     const cur = byId.get(id);
-    if (cur && (Date.parse(cur.updatedAt) || 0) <= ts) byId.delete(id);
+    if (cur && !isNewerThanTombstone(cur, t.ts, t.rev)) byId.delete(id);
   }
   return Array.from(byId.values());
 }
@@ -196,15 +224,8 @@ function mergeData(local, remote) {
   const tombstones = cleanTombstones((a.tombstones || []).concat(b.tombstones || []));
   const notes = mergeById(a.notes, b.notes, tombstones, 'note');
   const inventory = mergeById(a.inventory, b.inventory, tombstones, 'stock');
-  // A restore (newer updatedAt) supersedes an older delete tombstone; drop it so
+  // A restore (newer revision) supersedes an older delete tombstone; drop it so
   // it cannot reappear on a later merge.
-  const isNewerThanTombstone = (item, ts, tRev) => {
-    if (!item) return false;
-    const itemRev = Number.isFinite(Number(item.rev)) ? Number(item.rev) : 0;
-    if (itemRev && tRev) return itemRev > tRev;
-    if (itemRev && !tRev) return false;
-    return (Date.parse(item.updatedAt) || 0) > ts;
-  };
   const effectiveTombstones = tombstones.filter((t) => {
     if (t.kind === 'done') return true;
     const list = t.kind === 'note' ? notes : inventory;
@@ -241,7 +262,7 @@ function mergeData(local, remote) {
   const lastBriefDate = String(a.lastBriefDate || '') > String(b.lastBriefDate || '')
     ? String(a.lastBriefDate || '')
     : String(b.lastBriefDate || '');
-  return {
+  const merged = {
     version: 1,
     seeded: Boolean(a.seeded) || Boolean(b.seeded) || notes.length > 0 || inventory.length > 0,
     lastBriefDate,
@@ -251,6 +272,10 @@ function mergeData(local, remote) {
     settings,
     tombstones: effectiveTombstones,
   };
+  // Propagate the global revision so neither side ever bumps to a revision
+  // smaller than an item or tombstone it just merged from the other machine.
+  merged.rev = Math.max(maxRev(a), maxRev(b), maxRev(merged));
+  return merged;
 }
 
 function addTombstone(data, kind, id, rev) {
@@ -322,6 +347,8 @@ module.exports = {
   writeCloudConfig,
   resolveDataFile,
   cleanTombstones,
+  isNewerThanTombstone,
+  maxRev,
   mergeData,
   addTombstone,
   findConflictCopies,
