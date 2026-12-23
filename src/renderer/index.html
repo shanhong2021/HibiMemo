@@ -345,6 +345,15 @@
         </section>
 
         <section class="setting-group">
+          <div class="setting-label"><span>两台电脑自动同步</span><small>通过 OneDrive 云数据目录</small></div>
+          <div class="sync-box" id="syncBox">
+            <div class="sync-status" id="syncStatus"><i></i><span>正在检查…</span></div>
+            <button type="button" class="text-btn sync-btn" id="btnSyncToggle">开启同步</button>
+          </div>
+          <div class="setting-hint" id="syncHint">开启后，只有便签数据文件（几 KB）放进 OneDrive\HibiMemo，两台电脑登录同一个微软账号便会自动同步；缓存、语音和窗口位置仍留在各自电脑。两台都打开时，另一台改了内容会自动刷新，不用重启。</div>
+        </section>
+
+        <section class="setting-group">
           <div class="setting-label"><span>窗口行为</span></div>
           <div class="setting-sub-label">左上角副标题 <small>点左上角那几个字也能直接改</small></div>
           <div class="brand-sub-edit">
@@ -366,7 +375,7 @@
 
         <div class="settings-foot">
           <button type="button" class="danger-link" id="btnQuit">退出 HibiMemo</button>
-          <span class="version">HibiMemo 1.0.2 · 便签只保存在这台电脑</span>
+          <span class="version" id="versionFoot">HibiMemo 1.0.3 · <span id="storageFoot">便签只保存在这台电脑</span></span>
         </div>
       </div>
     </aside>

@@ -14,9 +14,9 @@
 
 ## 立即使用
 
-- **从 GitHub 下载**：[Releases 里的便携版 `HibiMemo-1.0.2-win-x64.exe`](https://github.com/shanhong2021/HibiMemo/releases/latest)（约 280 MB，已内含离线 Whisper 语音模型，双击即用，无需安装）。仓库已公开，任何人都能查看源码和下载 Release。
+- **从 GitHub 下载**：[Releases 里的便携版 `HibiMemo-1.0.3-win-x64.exe`](https://github.com/shanhong2021/HibiMemo/releases/latest)（约 280 MB，已内含离线 Whisper 语音模型，双击即用，无需安装）。仓库已公开，任何人都能查看源码和下载 Release。
 - **桌面上已经有图标**：双击桌面上的 **HibiMemo** 快捷方式即可（程序在 `C:\Users\hong\HibiMemo\`；D 盘 `D:\SelfMadeApps\HibiMemo\` 还有一份完整归档，路径全英文）。
-- **便携版**：也可以直接双击 `dist\HibiMemo-1.0.2-win-x64.exe`，无需安装；数据都保存在 `%APPDATA%\HibiMemo\hibi-data.json`（两种方式共用同一份数据）。
+- **便携版**：也可以直接双击 `dist\HibiMemo-1.0.3-win-x64.exe`，无需安装；数据默认保存在 `%APPDATA%\HibiMemo\hibi-data.json`（两种方式共用同一份数据；开启 OneDrive 同步后改为保存在 OneDrive 云目录，见下文）。
 - **源码运行**：需要 Node.js 18+，在项目根目录执行 `npm install` 后执行 `npm start`。源码仓库不包含 `resources/whisper/`（约 198 MB 的离线语音识别模型与 `whisper-cli`，超过 GitHub 单文件 100 MB 限制）——只想要语音输入请直接下载上面的 Release 便携版；从源码运行如需语音输入，自备 whisper.cpp 的 `small` 模型（`ggml-small-q5_1.bin`）放到 `resources/whisper/model/`。
 - **找不到窗口时**：看任务栏右下角 `^` 里的小图标（便签图标），左键点一下就会显示；右键可切换「总在最前 / 贴在桌面 / 设置 / 退出」。
 
@@ -210,7 +210,15 @@
 
 ## 数据、离线与隐私
 
-- 所有数据都在本机：`%APPDATA%\HibiMemo\hibi-data.json`（便签、存货、设置，原子写入，损坏时自动备份为 `.corrupt-*`）。删除该文件即可恢复初始示例。
+- 默认所有数据都在本机：`%APPDATA%\HibiMemo\hibi-data.json`（便签、存货、设置，原子写入，损坏时自动备份为 `.corrupt-*`）。删除该文件即可恢复初始示例。
+
+### 两台电脑自动同步（OneDrive 云数据目录，v1.0.3 起）
+
+- 在 **设置 → 两台电脑自动同步 → 开启同步**，便签数据文件会迁到 `OneDrive\HibiMemo\hibi-data.json`（只有几 KB）；Electron 缓存、离线语音模型、TTS 语音缓存和窗口位置仍留在各自电脑，不会占用云盘空间，也不会把窗口跑到另一块屏幕上。
+- 两台电脑都登录 **同一个微软账号（OneDrive）**、都使用 v1.0.3 并开启同步后，便签、冰箱存货、賞味期限、定期任务的 Done 记录、删除操作以及设置会自动双向同步；任一端改动，另一端约 1–2 秒内自动刷新显示，不用重启。
+- 冲突处理：按条目的 `updatedAt` 取较新者，定期任务的 Done 勾选记录取并集，取消勾选和删除通过墓碑传播；OneDrive 偶尔生成的冲突副本（如 `hibi-data (1).json`）会自动合并回主文件，不会因为同步冲突丢内容。
+- 换机或重装时，只要登录同一 OneDrive、打开 HibiMemo 并点「开启同步」，数据就会自动合并过来，不必再手动导入导出。
+- 关闭同步时，云端数据会合并回 `%APPDATA%\HibiMemo\hibi-data.json`，之后恢复纯本地使用。
 - 语音识别完全离线：用随包附带的 Whisper 模型（`resources/whisper`，约 190 MB），录音不会上传；日历数据内置。
 - 联网的地方只有两处：
   1. **天气**（底部信息栏的天气 / 湿度，以及早安播报末尾的天气句）：通过 IP 粗略定位到城市，再向 Open-Meteo（免密钥）取当前天气与湿度；不发任何便签内容。断网时自动显示 `--` 并跳过天气句。
@@ -231,8 +239,9 @@ npm run test:window    # 整窗任意位置拖动（便签 / 存货 / 底栏 / �
 npm run test:brief     # 早安播报：日期 → 待办 → 存货 → 天气，及天气开关 / 获取失败（19 项）
 npm run test:voice     # 语音输入全流程
 npm run test:calendar  # 日历收起 / 展开 + 日本日历 ⇄ 中国老黄历（22 项）
+node scripts/e2e-sync.js       # 两台电脑云数据目录同步：双向自动刷新、删除/Done 传播、冲突副本、重启持久化（12 项）
 node scripts/e2e-packaged.js   # 对 dist/win-unpacked 打包版的冒烟检查（11 项，含默认软萌童声 + 日语）
-npm run dist           # 重新打包便携版 dist/HibiMemo-1.0.2-win-x64.exe
+npm run dist           # 重新打包便携版 dist/HibiMemo-1.0.3-win-x64.exe
 ```
 
 - E2E 基于 `playwright-core` 驱动 Electron；`HIBI_USER_DATA` 可隔离测试数据，`HIBI_TEST_NOW` 固定测试时钟，`HIBI_TTS_DRY=1` 让语音只写日志不发声，`HIBI_DISABLE_MORNING=1` 关闭早安播报，`HIBI_DISABLE_AUTOSTART=1` 不写开机启动项。

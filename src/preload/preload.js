@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('hibi', {
   uncompleteOccurrence: (id, date) => ipcRenderer.invoke('notes:uncomplete', { id, date }),
 
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+  syncStatus: () => ipcRenderer.invoke('sync:status'),
+  syncToggle: (enable, cloudDir) => ipcRenderer.invoke('sync:toggle', Boolean(enable), cloudDir || null),
 
   addStock: (name, expiry) => ipcRenderer.invoke('stock:add', { name, expiry: expiry || null }),
   setStockExpiry: (id, expiry) => ipcRenderer.invoke('stock:expiry', { id, expiry: expiry || null }),
@@ -45,6 +47,7 @@ contextBridge.exposeInMainWorld('hibi', {
   quitApp: () => ipcRenderer.send('app:quit'),
 
   onSettingsChanged: (cb) => subscribe('settings:changed', cb),
+  onDataChanged: (cb) => subscribe('data:changed', cb),
   onOpenSettings: (cb) => subscribe('ui:open-settings', cb),
   onMorningBrief: (cb) => subscribe('ui:morning-brief', cb),
 });

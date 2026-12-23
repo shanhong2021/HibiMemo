@@ -40,6 +40,7 @@
     toggleStockVoice: $('toggleStockVoice'), stockVoiceLangGroup: $('stockVoiceLangGroup'), ttsEngine: $('ttsEngine'),
     ttsVoiceGroup: $('ttsVoiceGroup'), brandSub: $('brandSub'), brandSubInput: $('brandSubInput'), brandSubReset: $('brandSubReset'),
     toggleFront: $('toggleFront'), toggleAutostart: $('toggleAutostart'), btnResetPos: $('btnResetPos'), btnQuit: $('btnQuit'),
+    syncStatus: $('syncStatus'), syncHint: $('syncHint'), btnSyncToggle: $('btnSyncToggle'), storageFoot: $('storageFoot'),
     colorPopover: $('colorPopover'), noteColorRow: $('noteColorRow'), noteColorAuto: $('noteColorAuto'), noteColorValue: $('noteColorValue'),
     toast: $('toast'), toastIcon: $('toastIcon'), toastMsg: $('toastMsg'), toastAction: $('toastAction'),
   };
@@ -2957,6 +2958,26 @@
       showToast('已把便签移回屏幕右侧', 'ok', { duration: 2600 });
     });
     els.btnQuit.addEventListener('click', () => api.quitApp());
+    if (els.btnSyncToggle) {
+      els.btnSyncToggle.addEventListener('click', async () => {
+        const st = await api.syncStatus().catch(() => null);
+        const enable = !(st && st.enabled);
+        els.btnSyncToggle.disabled = true;
+        try {
+          const res = await api.syncToggle(enable);
+          if (!res || !res.ok) {
+            showToast((res && res.error) || '切换同步失败，请再试一次', 'error', { duration: 3200 });
+          } else {
+            syncCloudUI(res);
+            showToast(res.enabled ? '已开启两台电脑自动同步' : '已关闭云同步，数据留在本地', 'ok', { duration: 3000 });
+          }
+        } catch (_) {
+          showToast('切换同步失败，请再试一次', 'error', { duration: 3200 });
+        } finally {
+          els.btnSyncToggle.disabled = false;
+        }
+      });
+    }
 
     // top-left subtitle: click the words to edit them in place
     if (els.brandSub) els.brandSub.addEventListener('click', startBrandEdit);
@@ -3165,6 +3186,47 @@
     if (state.inventory.length) renderStock({ keepScroll: true });
   }
 
+  function syncCloudUI(st) {
+    if (!els.syncStatus) return;
+    const on = Boolean(st && st.enabled);
+    els.syncStatus.classList.toggle('is-on', on);
+    const dot = els.syncStatus.querySelector('i');
+    const label = els.syncStatus.querySelector('span');
+    if (on) {
+      label.textContent = '已开启 · ' + (st.cloudDir || 'OneDrive');
+      if (dot) dot.title = st.cloudDir || '';
+      els.btnSyncToggle.textContent = '关闭同步';
+      if (els.storageFoot) els.storageFoot.textContent = '已与 OneDrive 自动同步';
+      if (els.syncHint) {
+        els.syncHint.textContent = '数据文件：' + (st.cloudDir || '') + '\\hibi-data.json。两台电脑登录同一个微软账号即可自动同步；便签、存货和删除记录都会同步，窗口位置留在各自电脑。';
+      }
+    } else {
+      label.textContent = st && st.oneDriveReady ? '未开启 · OneDrive 可用' : '未开启 · 需先登录 OneDrive';
+      els.btnSyncToggle.textContent = '开启同步';
+      if (els.storageFoot) els.storageFoot.textContent = '便签只保存在这台电脑';
+    }
+  }
+
+  async function refreshSyncStatus() {
+    try { syncCloudUI(await api.syncStatus()); } catch (_) { /* ignore */ }
+  }
+
+  function applyRemoteData(next) {
+    if (!next) return;
+    state.notes = Array.isArray(next.notes) ? next.notes : [];
+    state.inventory = Array.isArray(next.inventory) ? next.inventory : [];
+    state.settings = Object.assign({}, state.settings, next.settings || {});
+    state.lastBriefDate = next.lastBriefDate || '';
+    applyAppearance();
+    syncSettingsUI();
+    syncCalendarModeUI();
+    syncCalendarOpenUI();
+    renderCalendar();
+    renderNotes({ keepScroll: true });
+    renderStock({ keepScroll: true });
+    showToast('另一台电脑更新了内容，已自动同步', 'info', { duration: 2200 });
+  }
+
   async function init() {
     let data = null;
     try { data = await api.getState(); } catch (err) { console.error('[init] state failed', err); }
@@ -3219,6 +3281,8 @@
       syncTtsEngineUI();
     });
 
+    refreshSyncStatus();
+    api.onDataChanged((next) => applyRemoteData(next));
     api.onSettingsChanged((next) => {
       if (!next) return;
       const prevCalOpen = state.settings.calendarOpen === true;

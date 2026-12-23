@@ -3501,6 +3501,58 @@ body.is-dragging * {
   background: rgb(var(--accent-2-rgb) / 0.1);
 }
 
+.sync-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--ink-rgb) / 0.12);
+  background: rgb(var(--paper-rgb) / 0.5);
+}
+
+.sync-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 0.75;
+}
+
+.sync-status span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-status i {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px rgb(var(--ink-rgb) / 0.12);
+}
+
+.sync-status.is-on {
+  color: var(--accent-2);
+  opacity: 1;
+}
+
+.sync-status.is-on i {
+  box-shadow: 0 0 0 3px rgb(var(--accent-2-rgb) / 0.16);
+}
+
+.sync-btn {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+
 .settings-foot {
   flex: 0 0 auto;
   display: flex;

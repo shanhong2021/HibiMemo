@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, session } 
 const path = require('path');
 const fs = require('fs');
 const { Store } = require('./store');
+const cloud = require('./cloud');
 const { transcribeWav, getEngineStatus } = require('./speech');
 const { createDesktopLayer } = require('./desktop-layer');
 const tts = require('./tts');
@@ -35,6 +36,9 @@ let tray = null;
 let desktop = null;
 let isQuitting = false;
 let boundsTimer = null;
+let syncTimer = null;
+let lastObservedHash = '';
+let lastConflictSig = '';
 let dragOrigin = null; // window bounds when a custom drag (grab anywhere) started
 
 const wantsSmoke = process.argv.includes('--smoke-test');
@@ -302,6 +306,77 @@ function setSettingsFromMain(patch) {
   return next;
 }
 
+function broadcastData(state) {
+  if (win && !win.isDestroyed()) win.webContents.send('data:changed', state);
+}
+
+function syncStatus() {
+  const localDir = app.getPath('userData');
+  const cfg = cloud.readCloudConfig(localDir);
+  const oneDriveDir = cloud.findOneDriveDir();
+  const resolved = cloud.resolveDataFile(localDir);
+  return {
+    enabled: Boolean(resolved.cloudDir),
+    provider: resolved.cloudDir ? ((cfg && cfg.provider) || 'onedrive') : null,
+    cloudDir: resolved.cloudDir,
+    oneDriveDir,
+    oneDriveReady: Boolean(oneDriveDir),
+    file: store ? store.getFilePath() : resolved.file,
+    conflicts: store && store.cloudDir ? cloud.findConflictCopies(store.cloudDir).length : 0,
+  };
+}
+
+function conflictSignature() {
+  if (!store || !store.cloudDir) return '';
+  return cloud.findConflictCopies(store.cloudDir).map((p) => {
+    try {
+      const st = fs.statSync(p);
+      return path.basename(p) + ':' + st.size + ':' + Math.round(st.mtimeMs);
+    } catch (_) { return ''; }
+  }).join('|');
+}
+
+function startCloudWatcher() {
+  if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+  if (!store) return;
+  lastObservedHash = store.getDiskHash();
+  lastConflictSig = conflictSignature();
+  syncTimer = setInterval(() => {
+    if (!store || isQuitting) return;
+    let hash = '';
+    try { hash = store.getDiskHash(); } catch (_) { return; }
+    const sig = conflictSignature();
+    const hashChanged = Boolean(hash) && hash !== lastObservedHash && !store.wasOwnWrite(hash);
+    const conflictChanged = sig !== lastConflictSig;
+    if (!hashChanged && !conflictChanged) return;
+    lastObservedHash = hash || lastObservedHash;
+    lastConflictSig = sig;
+    try {
+      const res = store.reloadFromDisk();
+      if (res.changed) broadcastData(res.state);
+    } catch (err) {
+      log('[sync] reload failed:', err.message);
+    }
+  }, 1200);
+}
+
+function toggleCloudSync(enable, customDir) {
+  const localDir = app.getPath('userData');
+  let res;
+  if (enable) {
+    const base = customDir || cloud.findOneDriveDir();
+    if (!base) return { ok: false, error: '没找到 OneDrive 同步文件夹，请先登录 OneDrive' };
+    const target = customDir ? path.resolve(customDir) : path.join(base, 'HibiMemo');
+    res = cloud.enableCloudSync(localDir, target);
+  } else {
+    res = cloud.disableCloudSync(localDir);
+  }
+  store.switchFile(res.file, res.cloudDir);
+  startCloudWatcher();
+  broadcastData(store.getState());
+  return Object.assign({ ok: true }, syncStatus());
+}
+
 function resizeWindowFromRenderer(sender, size) {
   if (!win || win.isDestroyed() || sender !== win.webContents) return;
   if (!size || !Number.isFinite(Number(size.width)) || !Number.isFinite(Number(size.height))) return;
@@ -460,6 +535,8 @@ function registerIpc() {
     testNow: process.env.HIBI_TEST_NOW || '',
   }));
   ipcMain.handle('state:get', () => store.getState());
+  ipcMain.handle('sync:status', () => syncStatus());
+  ipcMain.handle('sync:toggle', (_e, enable, customDir) => toggleCloudSync(Boolean(enable), customDir));
 
   ipcMain.handle('notes:add', (_e, payload) => store.addNote(payload));
   ipcMain.handle('notes:update', (_e, payload) => {
@@ -599,10 +676,13 @@ if (gotLock) {
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.hibimemo.desktop');
     desktop = createDesktopLayer(console);
-    store = new Store(app.getPath('userData'));
-    tts.configure({ cacheDir: path.join(app.getPath('userData'), 'tts-cache') });
+    const localDir = app.getPath('userData');
+    const resolved = cloud.resolveDataFile(localDir);
+    store = new Store(localDir, resolved.file, resolved.cloudDir);
+    tts.configure({ cacheDir: path.join(localDir, 'tts-cache') });
     setupPermissions();
     registerIpc();
+    startCloudWatcher();
     createWindow();
     createTray();
     if (store.data.settings.openAtLogin) applyOpenAtLogin(true);
@@ -614,6 +694,10 @@ if (gotLock) {
     if (boundsTimer) {
       clearTimeout(boundsTimer);
       boundsTimer = null;
+    }
+    if (syncTimer) {
+      clearInterval(syncTimer);
+      syncTimer = null;
     }
     try { persistBoundsNow(); } catch (_) { /* ignore */ }
   });
