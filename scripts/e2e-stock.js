@@ -383,6 +383,54 @@ async function waitToast(page, text, timeout = 3000) {
   assert.ok(await page.locator('#tabStock').evaluate((el) => el.classList.contains('has-out')));
   assert.deepStrictEqual(errors, [], 'renderer errors: ' + errors.join(' | '));
   await page.screenshot({ path: path.join(shots, 'e2e-stock-relaunch.png') });
+
+  // ---------- rename a stock item in place: 中文 → 日本語 (no delete & retype) ----------
+  const eggRow = page.locator('.stock-item[data-name="鸡蛋"]');
+  assert.ok(/双击就能改名字/.test(await eggRow.locator('.stock-name').getAttribute('title')));
+  const eggBefore = await eggRow.evaluate((el) => ({ count: el.dataset.count, expiry: el.dataset.expiry }));
+  await eggRow.locator('.stock-name').dblclick();
+  await page.waitForSelector('.stock-name-input');
+  assert.strictEqual(await page.locator('.stock-name-input').inputValue(), '鸡蛋');
+  await page.fill('.stock-name-input', 'タマゴ');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.stock-item[data-name="タマゴ"]');
+  await waitToast(page, '「鸡蛋」改成了「タマゴ」');
+  const eggAfter = await page.locator('.stock-item[data-name="タマゴ"]').evaluate((el) => ({ count: el.dataset.count, expiry: el.dataset.expiry }));
+  assert.deepStrictEqual(eggAfter, eggBefore);
+  const invRenamed = await page.evaluate(() => window.hibi.getState().then((s) => s.inventory));
+  assert.ok(invRenamed.some((it) => it.name === 'タマゴ'), 'store should hold the renamed item');
+  assert.ok(!invRenamed.some((it) => it.name === '鸡蛋'), 'old name must be gone from store');
+  ok('双击存货名字就能改成日语「タマゴ」（数量与賞味期限都不变）');
+
+  // Esc cancels the rename
+  await page.locator('.stock-item[data-name="纳豆"] .stock-name').dblclick();
+  await page.fill('.stock-name-input', 'ナットウ');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.stock-item[data-name="纳豆"]');
+  assert.strictEqual(await page.locator('.stock-name-input').count(), 0);
+  ok('改名时按 Esc 取消，原名保留');
+
+  // empty name keeps the original
+  await page.locator('.stock-item[data-name="纳豆"] .stock-name').dblclick();
+  await page.fill('.stock-name-input', '   ');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.stock-item[data-name="纳豆"]');
+  assert.strictEqual(await page.locator('.stock-name-input').count(), 0);
+  ok('名字留空不会把存货改坏');
+
+  await page.screenshot({ path: path.join(shots, 'e2e-stock-rename.png') });
+  assert.deepStrictEqual(errors, [], 'renderer errors: ' + errors.join(' | '));
+  await app.close();
+  await sleep(250);
+
+  // ---------- relaunch #3: the new name survives a restart ----------
+  console.log('▶ launch #3 (renamed item persists)');
+  ({ app, page, errors } = await launch());
+  await page.click('#tabStock');
+  await page.waitForSelector('.stock-item[data-name="タマゴ"]');
+  assert.strictEqual(await page.locator('.stock-item[data-name="鸡蛋"]').count(), 0);
+  assert.deepStrictEqual(errors, [], 'renderer errors: ' + errors.join(' | '));
+  ok('重启后「タマゴ」仍在存货单里');
   await app.close();
 
   console.log('\nALL ' + results.length + ' STOCK CHECKS PASSED');

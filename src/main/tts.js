@@ -7,6 +7,7 @@
  * "Read aloud" uses). They need a network connection the first time a line is spoken; the
  * synthesised MP3 is cached on disk so the same line plays instantly (even offline) later.
  *   软萌童声: ja-JP-NanamiNeural pitched up + a touch faster (childlike, cute; default for food)
+ *   顽皮小男孩: ja-JP-KeitaNeural pitched up +38% and slowed a little (anime-kid-ish impression)
  *   晓晓 zh-CN-XiaoxiaoNeural · 晓伊 zh-CN-XiaoyiNeural · 七海 ja-JP-NanamiNeural
  *
  * Fallback: the built-in Windows speech engine (System.Speech / SAPI) through PowerShell,
@@ -27,7 +28,7 @@ const ONLINE_TIMEOUT_MS = 18000;
 const CACHE_MAX_FILES = 160;
 const CACHE_MIN_BYTES = 400;
 
-const TTS_VOICES = ['cute', 'xiaoxiao', 'xiaoyi', 'nanami', 'system'];
+const TTS_VOICES = ['cute', 'shin', 'xiaoxiao', 'xiaoyi', 'nanami', 'system'];
 
 // The Edge Read Aloud endpoint only serves a subset of neural voices; these ones are verified
 // to work. 七海 (Nanami) is the gentle female Japanese voice, 晓晓 / 晓伊 are Chinese.
@@ -37,6 +38,13 @@ const EDGE_VOICES = {
   cute: {
     zh: { voice: 'zh-CN-XiaoyiNeural', pitch: '+12%', rate: '+5%' },
     ja: { voice: 'ja-JP-NanamiNeural', pitch: '+25%', rate: '+8%' },
+  },
+  // 「顽皮小男孩」: Keita (the only usable Japanese male neural voice) pitched way up
+  // and slowed down a touch → a cheeky little-boy tone in the spirit of an anime kid.
+  // Not an official character voice (those are copyrighted); just a close impression.
+  shin: {
+    zh: { voice: 'zh-CN-XiaoyiNeural', pitch: '+8%', rate: '-6%' },
+    ja: { voice: 'ja-JP-KeitaNeural', pitch: '+38%', rate: '-6%' },
   },
   xiaoxiao: { zh: { voice: 'zh-CN-XiaoxiaoNeural' }, ja: { voice: 'ja-JP-NanamiNeural' } },
   xiaoyi: { zh: { voice: 'zh-CN-XiaoyiNeural' }, ja: { voice: 'ja-JP-NanamiNeural' } },

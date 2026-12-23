@@ -162,7 +162,7 @@
             <span class="legend-item legend-today"><i></i>今日红字</span>
             <span class="legend-item legend-yesterday"><i></i>昨日橙字</span>
           </div>
-          <div class="notes-legend stock-legend" id="stockLegend" hidden title="点 − 吃掉一个，点 + 买回一个；点数字可以再听一遍语音；点 ＋ 賞味期限 记到期日">
+          <div class="notes-legend stock-legend" id="stockLegend" hidden title="双击存货名字就能改名（比如 面包 → パン）；点 − 吃掉一个，点 + 买回一个；点数字再听一遍语音；点 ＋ 賞味期限 记到期日">
             <span class="legend-item legend-stock-minus">− 吃掉</span>
             <span class="legend-item legend-stock-plus">+ 补货</span>
             <span class="legend-item legend-stock-expiry">期限会提醒</span>
@@ -334,12 +334,13 @@
           <div class="setting-sub-label">提醒声音 <small>点一下就会试听</small></div>
           <div class="voice-grid" id="ttsVoiceGroup" role="group" aria-label="提醒声音">
             <button type="button" class="voice-option is-featured" data-voice="cute" title="日语用七海的声音调高音调、加快一点语速，像可爱的小朋友在提醒你；中文用晓伊"><strong>软萌童声</strong><small>日语小孩可爱音 · 推荐</small></button>
+            <button type="button" class="voice-option is-featured" data-voice="shin" title="日语用圭太（男声）大幅升调 +38%、放慢一点语速，像动画片里顽皮的小男孩；不是蜡笔小新官方配音，只是相近的感觉；中文用晓伊微调"><strong>顽皮小男孩</strong><small>日语小新风 · 慢吞吞（近似）</small></button>
             <button type="button" class="voice-option" data-voice="xiaoxiao" title="温柔自然的女声：中文用晓晓，日语用七海"><strong>晓晓</strong><small>温柔女声</small></button>
             <button type="button" class="voice-option" data-voice="xiaoyi" title="活泼清甜的少女声：中文用晓伊，日语用七海"><strong>晓伊</strong><small>清甜少女</small></button>
             <button type="button" class="voice-option" data-voice="nanami" title="日语用七海原本的温柔女声，中文用晓晓"><strong>七海</strong><small>日语温柔女声</small></button>
             <button type="button" class="voice-option" data-voice="system" title="Windows 自带的电脑语音，完全离线，但听起来比较机械"><strong>电脑语音</strong><small>离线 · 稍机械</small></button>
           </div>
-          <div class="setting-hint">「软萌童声」把七海的声音调得更俏皮可爱，适合日语食物提醒；晓晓 / 晓伊读中文，七海是日语温柔女声。第一次要听的那句会联网合成（约 1–2 秒）并自动记住，以后断网也能重播；连不上网会自动改用电脑自带语音，不会漏掉提醒。</div>
+          <div class="setting-hint">「软萌童声」把七海的声音调得更俏皮可爱；「顽皮小男孩」用圭太升调 +38%、放慢一点，接近蜡笔小新那种慢吞吞的小男孩感（不是官方角色配音，想要一模一样只能另装角色音引擎）。晓晓 / 晓伊读中文，七海是日语温柔女声。第一次要听的那句会联网合成（约 1–2 秒）并自动记住，以后断网也能重播；连不上网会自动改用电脑自带语音，不会漏掉提醒。</div>
           <div class="voice-engine" id="ttsEngine"><i></i><span>正在检查电脑语音…</span></div>
         </section>
 

@@ -514,6 +514,10 @@ function registerIpc() {
     if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return null;
     return store.setStockExpiry(payload.id, payload.expiry);
   });
+  ipcMain.handle('stock:rename', (_e, payload) => {
+    if (!payload || typeof payload !== 'object' || typeof payload.id !== 'string') return null;
+    return store.renameStock(payload.id, payload.name);
+  });
   ipcMain.handle('stock:remove', (_e, payload) => {
     if (!payload || typeof payload.id !== 'string') return null;
     return store.removeStock(payload.id);

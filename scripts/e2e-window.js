@@ -180,7 +180,31 @@ function unitChecks() {
   assert.strictEqual(legacy.updateSettings({ stockVoiceLang: 'auto' }).stockVoiceLang, 'auto');
   assert.strictEqual(new Store(legacyDir).data.settings.stockVoiceLang, 'auto');
   fs.rmSync(legacyDir, { recursive: true, force: true });
-  console.log('  ✓ unit: store brandSub / ttsVoice (cute) / stockVoiceLang (ja) defaults, sanitising, persistence and migration');
+
+  // renameStock: rename in place, trim, reject empty names, and merge identical name+expiry rows
+  const renameDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hibi-store-rename-'));
+  const mk = (id, name, count, expiry) => ({ id, name, count, expiry, createdAt: '2026-12-23T00:00:00.000Z', updatedAt: '2026-12-23T00:00:00.000Z' });
+  fs.writeFileSync(path.join(renameDir, 'hibi-data.json'), JSON.stringify({
+    seeded: true, notes: [], settings: {}, inventory: [
+      mk('a', '面包', 2, null), mk('b', 'パン', 3, '2026-12-25'), mk('c', 'パン', 1, null),
+    ],
+  }), 'utf8');
+  const r = new Store(renameDir);
+  let rr = r.renameStock('a', '  食パン  ');
+  assert.strictEqual(rr.changed, true);
+  assert.strictEqual(rr.item.name, '食パン');
+  assert.strictEqual(rr.item.count, 2);
+  assert.strictEqual(r.renameStock('c', 'パン').changed, false);
+  assert.strictEqual(r.renameStock('a', '  ').ok, false);
+  rr = r.renameStock('a', 'パン');
+  assert.strictEqual(rr.merged, true);
+  assert.strictEqual(rr.removedId, 'a');
+  assert.strictEqual(rr.item.id, 'c');
+  assert.strictEqual(rr.item.count, 3);
+  assert.strictEqual(r.data.inventory.length, 2);
+  assert.strictEqual(new Store(renameDir).data.inventory.length, 2);
+  fs.rmSync(renameDir, { recursive: true, force: true });
+  console.log('  ✓ unit: store brandSub / ttsVoice (cute) / stockVoiceLang (ja) defaults, sanitising, persistence, migration, renameStock merge');
 }
 
 // ───────────────────────── e2e ─────────────────────────

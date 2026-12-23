@@ -2,8 +2,8 @@
 /* End-to-end checks for reminder voices (软萌童声 + 可选 真人女声, 食物提醒默认日语可切回中文):
  * - unit: voice → Edge neural voice mapping + prosody (cute = Nanami pitched up), store defaults /
  *   sanitising / legacy 'auto' → 'ja' migration
- * - dry-run E2E: default is 软萌童声 + 日本語; settings voice picker (软萌童声 / 晓晓 / 晓伊 / 七海 /
- *   电脑语音), tap to preview, the chosen voice + language reach the main process for stock reminders
+ * - dry-run E2E: default is 软萌童声 + 日本語; settings voice picker (软萌童声 / 顽皮小男孩 /
+ *   晓晓 / 晓伊 / 七海 / 电脑语音), tap to preview, the chosen voice + language reach the main process
  * - switching 食物提醒语言 to 中文 / 日本語 previews and changes the reminder language
  * - renderer can decode + play the synthesised MP3 clip (blob Audio, CSP allows it)
  * - real online synthesis through Electron IPC (optional: skipped when offline) + disk cache
@@ -136,11 +136,13 @@ async function playBase64(page, b64, mime) {
   }, { b64, mime });
 }
 const CUTE_SAMPLE = 'プリン、残り1個だよ、賞味期限は今日まで。早めに食べてね';
+const SHIN_SAMPLE = 'プリン、残り1個だよ〜。早めに食べてね！';
 
 // ───────────────────────── unit checks ─────────────────────────
 
 function unitChecks() {
   assert.strictEqual(tts.normalizeVoice('cute'), 'cute');
+  assert.strictEqual(tts.normalizeVoice('shin'), 'shin');
   assert.strictEqual(tts.normalizeVoice('xiaoxiao'), 'xiaoxiao');
   assert.strictEqual(tts.normalizeVoice('system'), 'system');
   assert.strictEqual(tts.normalizeVoice('whatever'), 'cute');
@@ -164,11 +166,17 @@ function unitChecks() {
   assert.strictEqual(cuteZh.voice, 'zh-CN-XiaoyiNeural');
   assert.deepStrictEqual(cuteZh.prosody, { pitch: '+12%', rate: '+5%' });
   assert.strictEqual(cuteZh.tag, 'zh-CN-XiaoyiNeural|p+12%|r+5%');
+  // 顽皮小男孩 = 圭太 (Keita) 升调 +38% / 语速 -6%（近似蜡笔小新的顽皮小男孩感）
+  const shinJa = tts.edgeProfileFor('shin', 'ja');
+  assert.strictEqual(shinJa.voice, 'ja-JP-KeitaNeural');
+  assert.deepStrictEqual(shinJa.prosody, { pitch: '+38%', rate: '-6%' });
+  assert.strictEqual(shinJa.tag, 'ja-JP-KeitaNeural|p+38%|r-6%');
+  assert.strictEqual(tts.edgeVoiceFor('shin', 'zh'), 'zh-CN-XiaoyiNeural');
   // 其他女声保持原声（不带 prosody），电脑语音走系统语音（null）
   assert.deepStrictEqual(tts.edgeProfileFor('xiaoxiao', 'ja').prosody, {});
   assert.strictEqual(tts.edgeProfileFor('xiaoxiao', 'ja').tag, 'ja-JP-NanamiNeural');
   assert.strictEqual(tts.edgeProfileFor('system', 'ja'), null);
-  console.log('  ✓ unit: 提醒声音 → 神经语音映射（软萌童声=七海升调 +25% / 语速 +8%，中文晓伊；晓晓/晓伊/七海/电脑语音）');
+  console.log('  ✓ unit: 提醒声音 → 神经语音映射（软萌童声=七海 +25%/+8%、顽皮小男孩=圭太 +38%/-6%；晓晓/晓伊/七海/电脑语音）');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hibi-voice-store-'));
   const s = new Store(dir);
@@ -219,15 +227,17 @@ function unitChecks() {
   await page.waitForSelector('#settingsPanel:not([hidden])');
   await page.locator('#ttsVoiceGroup').scrollIntoViewIfNeeded();
   let btns = await voiceButtons(page);
-  assert.deepStrictEqual(btns.map((b) => b.title), ['软萌童声', '晓晓', '晓伊', '七海', '电脑语音']);
+  assert.deepStrictEqual(btns.map((b) => b.title), ['软萌童声', '顽皮小男孩', '晓晓', '晓伊', '七海', '电脑语音']);
   assert.strictEqual(activeVoice(btns), 'cute');
   assert.strictEqual(btns[0].pressed, 'true');
   assert.strictEqual(btns[0].featured, true);
   assert.ok(/小孩可爱音/.test(btns[0].sub) && /推荐/.test(btns[0].sub));
-  assert.ok(/温柔女声/.test(btns[1].sub));
-  assert.ok(/清甜少女/.test(btns[2].sub));
-  assert.ok(/日语温柔女声/.test(btns[3].sub));
-  assert.ok(/离线/.test(btns[4].sub));
+  assert.strictEqual(btns[1].featured, true);
+  assert.ok(/小新风/.test(btns[1].sub));
+  assert.ok(/温柔女声/.test(btns[2].sub));
+  assert.ok(/清甜少女/.test(btns[3].sub));
+  assert.ok(/日语温柔女声/.test(btns[4].sub));
+  assert.ok(/离线/.test(btns[5].sub));
   let langs = await stockLangButtons(page);
   assert.deepStrictEqual(langs.map((b) => b.lang), ['ja', 'zh', 'auto']);
   assert.strictEqual(activeStockLang(langs), 'ja');
@@ -277,6 +287,19 @@ function unitChecks() {
   assert.strictEqual(line.edgeTag, 'ja-JP-NanamiNeural|p+25%|r+8%');
   ok('点「软萌童声」试听日语可爱童声样句「プリン、残り1個だよ…」');
   await page.screenshot({ path: path.join(shots, 'e2e-tts-settings.png') });
+
+  // ---------- 顽皮小男孩 · 小新风（近似，Keita 升调 +38% / 语速 -6%） ----------
+  line = await pickVoice(page, dataDir, 'shin', n + 1);
+  n += 1;
+  assert.strictEqual(line.text, SHIN_SAMPLE);
+  assert.strictEqual(line.lang, 'ja');
+  assert.strictEqual(line.selected, 'shin');
+  assert.strictEqual(line.edgeVoice, 'ja-JP-KeitaNeural');
+  assert.strictEqual(line.edgeTag, 'ja-JP-KeitaNeural|p+38%|r-6%');
+  await waitToast(page, /提醒声音：顽皮小男孩/);
+  btns = await voiceButtons(page);
+  assert.strictEqual(activeVoice(btns), 'shin');
+  ok('选「顽皮小男孩 · 小新风」试听（圭太升调 +38% / 放慢 6%，不是官方角色音）');
 
   // ---------- 晓伊 · 清甜少女 ----------
   line = await pickVoice(page, dataDir, 'xiaoyi', n + 1);
@@ -472,6 +495,14 @@ function unitChecks() {
     assert.strictEqual(again.voiceTag, 'ja-JP-NanamiNeural|p+25%|r+8%');
     assert.ok(again.audio && again.audio.length > 3000);
     ok('真实在线合成：默认软萌童声（七海 +25% / +8%）返回 MP3，渲染层成功播放，并写入缓存（第二次直接命中缓存）');
+    const shinRes = await page.evaluate((text) => window.hibi.speak(text, 'ja', 'shin'), SHIN_SAMPLE);
+    console.log('    real shin speak:', JSON.stringify({ ok: shinRes.ok, engine: shinRes.engine, voice: shinRes.voice, voiceTag: shinRes.voiceTag }));
+    if (shinRes && shinRes.ok && shinRes.engine === 'online') {
+      assert.strictEqual(shinRes.voice, 'ja-JP-KeitaNeural');
+      assert.strictEqual(shinRes.voiceTag, 'ja-JP-KeitaNeural|p+38%|r-6%');
+      assert.ok(shinRes.audio && shinRes.audio.length > 3000, 'expected a shin mp3 clip');
+      ok('真实在线合成：顽皮小男孩（圭太 +38% / -6%）也返回 MP3');
+    }
   } else {
     // Offline right now: the main process must fall back to the Windows voice instead of failing.
     assert.ok(res && res.ok, 'expected fallback to succeed: ' + JSON.stringify(res));

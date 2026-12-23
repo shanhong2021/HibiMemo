@@ -8,7 +8,7 @@ const SKINS = ['cream', 'sakura', 'mint', 'night'];
 const VOICE_LANGS = ['auto', 'zh', 'ja', 'en'];
 const PIN_MODES = ['desktop', 'front'];
 const STOCK_VOICE_LANGS = ['auto', 'zh', 'ja'];
-const TTS_VOICES = ['cute', 'xiaoxiao', 'xiaoyi', 'nanami', 'system'];
+const TTS_VOICES = ['cute', 'shin', 'xiaoxiao', 'xiaoyi', 'nanami', 'system'];
 const REMINDER_LANG_VERSION = 2;
 const DEFAULT_BRAND_SUB = '冰箱便签';
 const BRAND_SUB_MAX = 10;
@@ -516,6 +516,32 @@ class Store {
     this.data.inventory.push(item);
     this._save();
     return { ok: true, item: JSON.parse(JSON.stringify(item)), existed: false };
+  }
+
+  // Rename a stock item in place (e.g. 面包 → パン). If another row already has the
+  // same name AND the same best-before date, merge the counts into it instead of
+  // leaving two identical rows behind.
+  renameStock(id, raw) {
+    const name = cleanStockName(raw);
+    if (!name) return { ok: false, error: '名字不能空着' };
+    const item = this.data.inventory.find((it) => it.id === id);
+    if (!item) return null;
+    if (item.name === name) return { item: JSON.parse(JSON.stringify(item)), changed: false };
+    const now = new Date().toISOString();
+    const twin = this.data.inventory.find((it) =>
+      it.id !== id && it.name.toLowerCase() === name.toLowerCase() && (it.expiry || null) === (item.expiry || null));
+    if (twin) {
+      twin.count = clampStockCount(twin.count + item.count);
+      twin.updatedAt = now;
+      const index = this.data.inventory.indexOf(item);
+      this.data.inventory.splice(index, 1);
+      this._save();
+      return { item: JSON.parse(JSON.stringify(twin)), changed: true, merged: true, removedId: id, index };
+    }
+    item.name = name;
+    item.updatedAt = now;
+    this._save();
+    return { item: JSON.parse(JSON.stringify(item)), changed: true };
   }
 
   setStockExpiry(id, expiry) {

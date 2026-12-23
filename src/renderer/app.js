@@ -95,6 +95,7 @@
   const BRAND_SUB_MAX = 10;
   const TTS_VOICE_NAMES = {
     cute: '软萌童声 · 日语可爱小孩音',
+    shin: '顽皮小男孩 · 小新风（近似）',
     xiaoxiao: '晓晓 · 温柔女声',
     xiaoyi: '晓伊 · 清甜少女',
     nanami: '七海 · 日语温柔女声',
@@ -1435,6 +1436,7 @@
   function previewVoiceSample(voice) {
     const samples = {
       cute: ['プリン、残り1個だよ、賞味期限は今日まで。早めに食べてね', 'ja'],
+      shin: ['プリン、残り1個だよ〜。早めに食べてね！', 'ja'],
       xiaoxiao: ['鸡蛋还剩1个了哦', 'zh'],
       xiaoyi: ['鸡蛋还剩1个了哦', 'zh'],
       nanami: ['納豆、残り1個だよ', 'ja'],
@@ -1471,7 +1473,7 @@
     const nameEl = document.createElement('span');
     nameEl.className = 'stock-name';
     nameEl.textContent = item.name;
-    nameEl.title = item.name;
+    nameEl.title = '「' + item.name + '」— 双击就能改名字（比如改成日语「パン」）';
     info.appendChild(nameEl);
     const noteText = stockNote(item);
     if (noteText) {
@@ -1757,6 +1759,64 @@
     } else {
       showToast('「' + res.item.name + '」賞味期限：' + cnDateOf(res.item.expiry) + '（' + expiryRemainText(res.item, true) + '）', 'ok', { duration: 2600 });
     }
+  }
+
+  async function commitStockRename(id, raw) {
+    const local = state.inventory.find((it) => it.id === id);
+    if (!local) return;
+    const before = local.name;
+    let res = null;
+    try { res = await api.renameStock(id, raw); } catch (_) { /* ignore */ }
+    if (!res || !res.item) {
+      showToast((res && res.error) || '名字没能保存，请再试一次', 'error');
+      renderStock({ keepScroll: true });
+      return;
+    }
+    if (res.merged) {
+      state.inventory = state.inventory.filter((it) => it.id !== res.removedId);
+      const twin = state.inventory.find((it) => it.id === res.item.id);
+      if (twin) Object.assign(twin, res.item);
+      else state.inventory.push(res.item);
+      renderStock({ keepScroll: true });
+      showToast('已经有「' + res.item.name + '」了，两行合并成 ' + res.item.count + ' 个', 'ok', { duration: 3000 });
+    } else {
+      Object.assign(local, res.item);
+      renderStock({ keepScroll: true });
+      showToast('「' + before + '」改成了「' + res.item.name + '」', 'ok', { duration: 2600 });
+    }
+  }
+
+  function startStockRename(id) {
+    const row = els.stockList.querySelector('.stock-item[data-stock-id="' + id + '"]');
+    const item = state.inventory.find((it) => it.id === id);
+    const anchor = row && row.querySelector('.stock-name');
+    if (!anchor || !item) return;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'stock-name-input';
+    input.maxLength = 20;
+    input.value = item.name;
+    input.setAttribute('aria-label', '改存货名字');
+    input.title = 'Enter 保存 · Esc 取消；可以改成日语，比如 パン';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      const val = input.value.trim();
+      if (save && val && val !== item.name) commitStockRename(id, val);
+      else renderStock({ keepScroll: true });
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+    anchor.replaceWith(input);
+    input.focus();
+    input.select();
   }
 
   function startExpiryEdit(id) {
@@ -2745,6 +2805,12 @@
       else if (action === 'speak') handleStockSpeak(id);
       else if (action === 'remove') handleStockRemove(id);
       else if (action === 'expiry') startExpiryEdit(id);
+    });
+    els.stockList.addEventListener('dblclick', (e) => {
+      const name = e.target.closest('.stock-name');
+      if (!name) return;
+      const row = name.closest('[data-stock-id]');
+      if (row) startStockRename(row.dataset.stockId);
     });
 
     // settings

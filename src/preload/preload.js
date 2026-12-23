@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('hibi', {
 
   addStock: (name, expiry) => ipcRenderer.invoke('stock:add', { name, expiry: expiry || null }),
   setStockExpiry: (id, expiry) => ipcRenderer.invoke('stock:expiry', { id, expiry: expiry || null }),
+  renameStock: (id, name) => ipcRenderer.invoke('stock:rename', { id, name }),
   adjustStock: (id, delta) => ipcRenderer.invoke('stock:adjust', { id, delta }),
   removeStock: (id) => ipcRenderer.invoke('stock:remove', { id }),
   restoreStock: (item, index) => ipcRenderer.invoke('stock:restore', { item, index }),
