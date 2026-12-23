@@ -377,6 +377,15 @@ function toggleCloudSync(enable, customDir) {
   return Object.assign({ ok: true }, syncStatus());
 }
 
+function syncNow() {
+  if (!store || !store.cloudDir) return { ok: false, error: '云同步未开启' };
+  const res = store.reloadFromDisk();
+  lastObservedHash = store.getDiskHash();
+  lastConflictSig = conflictSignature();
+  if (res.changed) broadcastData(res.state);
+  return Object.assign({ ok: true, changed: res.changed }, syncStatus());
+}
+
 function resizeWindowFromRenderer(sender, size) {
   if (!win || win.isDestroyed() || sender !== win.webContents) return;
   if (!size || !Number.isFinite(Number(size.width)) || !Number.isFinite(Number(size.height))) return;
@@ -537,6 +546,7 @@ function registerIpc() {
   ipcMain.handle('state:get', () => store.getState());
   ipcMain.handle('sync:status', () => syncStatus());
   ipcMain.handle('sync:toggle', (_e, enable, customDir) => toggleCloudSync(Boolean(enable), customDir));
+  ipcMain.handle('sync:now', () => syncNow());
 
   ipcMain.handle('notes:add', (_e, payload) => store.addNote(payload));
   ipcMain.handle('notes:update', (_e, payload) => {

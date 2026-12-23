@@ -24,6 +24,29 @@ function atomicWrite(file, text) {
   fs.renameSync(tmp, file);
 }
 
+// OneDrive treats "create tmp + rename over existing" as a delete/create pair,
+// which makes it emit conflict copies ("hibi-data-PCNAME.json") when the other
+// computer edited the same file. For the cloud-synced payload, write in place
+// instead so OneDrive sees a simple content update. Fall back to atomic rename
+// only if the in-place write hits a lock.
+function writeSyncedFile(file, text) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const fd = fs.openSync(file, 'r+');
+    try {
+      fs.ftruncateSync(fd, 0);
+      fs.writeSync(fd, text, 0, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return 'inplace';
+  } catch (_) {
+    atomicWrite(file, text);
+    return 'atomic';
+  }
+}
+
 function readJson(file) {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -91,8 +114,14 @@ function cleanTombstones(list) {
     if (!Number.isFinite(deletedAt) || deletedAt < cutoff) continue;
     const key = kind + ':' + t.id;
     const prev = byId.get(key);
-    if (!prev || deletedAt > (typeof prev.deletedAt === 'number' ? prev.deletedAt : Date.parse(prev.deletedAt) || 0)) {
-      byId.set(key, { id: t.id, kind, deletedAt: new Date(deletedAt).toISOString() });
+    const rev = Number.isFinite(Number(t.rev)) ? Number(t.rev) : 0;
+    const prevRev = prev && Number.isFinite(Number(prev.rev)) ? Number(prev.rev) : 0;
+    const prevTime = prev ? (typeof prev.deletedAt === 'number' ? prev.deletedAt : Date.parse(prev.deletedAt) || 0) : 0;
+    const newer = rev ? (rev > prevRev || (!prevRev && deletedAt > prevTime)) : deletedAt > prevTime;
+    if (!prev || newer) {
+      const out = { id: t.id, kind, deletedAt: new Date(deletedAt).toISOString() };
+      if (rev) out.rev = rev;
+      byId.set(key, out);
     }
   }
   return Array.from(byId.values())
@@ -124,7 +153,12 @@ function mergeById(aList, bList, tombstones, kind) {
     if (!prev) { byId.set(item.id, Object.assign({}, item)); return; }
     const tNew = Date.parse(item.updatedAt) || 0;
     const tOld = Date.parse(prev.updatedAt) || 0;
-    const winner = tNew >= tOld ? Object.assign({}, prev, item) : Object.assign({}, item, prev);
+    const rNew = Number.isFinite(Number(item.rev)) ? Number(item.rev) : 0;
+    const rOld = Number.isFinite(Number(prev.rev)) ? Number(prev.rev) : 0;
+    // Monotonic revision wins over wall-clock time so two computers with slightly
+    // different system clocks cannot make one side's edits always lose.
+    const newer = (rNew || rOld) ? (rNew >= rOld && (rNew !== rOld || tNew >= tOld)) : tNew >= tOld;
+    const winner = newer ? Object.assign({}, prev, item) : Object.assign({}, item, prev);
     // Occurrence check-offs are additive: two machines ticking off different days
     // must both survive a merge.
     if (kind === 'note') {
@@ -133,6 +167,7 @@ function mergeById(aList, bList, tombstones, kind) {
       winner.doneOn = Array.from(new Set(a.concat(b))).sort().slice(-80);
     }
     winner.updatedAt = new Date(Math.max(tNew, tOld)).toISOString();
+    if (rNew || rOld) winner.rev = Math.max(rNew, rOld);
     byId.set(item.id, winner);
   };
   for (const it of Array.isArray(aList) ? aList : []) put(it);
@@ -163,32 +198,46 @@ function mergeData(local, remote) {
   const inventory = mergeById(a.inventory, b.inventory, tombstones, 'stock');
   // A restore (newer updatedAt) supersedes an older delete tombstone; drop it so
   // it cannot reappear on a later merge.
+  const isNewerThanTombstone = (item, ts, tRev) => {
+    if (!item) return false;
+    const itemRev = Number.isFinite(Number(item.rev)) ? Number(item.rev) : 0;
+    if (itemRev && tRev) return itemRev > tRev;
+    if (itemRev && !tRev) return false;
+    return (Date.parse(item.updatedAt) || 0) > ts;
+  };
   const effectiveTombstones = tombstones.filter((t) => {
     if (t.kind === 'done') return true;
     const list = t.kind === 'note' ? notes : inventory;
     const item = list.find((x) => x.id === t.id);
     if (!item) return true;
     const ts = typeof t.deletedAt === 'number' ? t.deletedAt : (Date.parse(t.deletedAt) || 0);
-    return (Date.parse(item.updatedAt) || 0) <= ts;
+    const tRev = Number.isFinite(Number(t.rev)) ? Number(t.rev) : 0;
+    return !isNewerThanTombstone(item, ts, tRev);
   });
   // Un-ticking a recurring occurrence is a delete of a doneOn entry; propagate it
   // with a tombstone so the other machine doesn't merge the old check-off back.
   const doneDeleted = new Map();
   for (const t of effectiveTombstones) {
     if (t.kind !== 'done') continue;
-    doneDeleted.set(t.id, typeof t.deletedAt === 'number' ? t.deletedAt : (Date.parse(t.deletedAt) || 0));
+    doneDeleted.set(t.id, {
+      ts: typeof t.deletedAt === 'number' ? t.deletedAt : (Date.parse(t.deletedAt) || 0),
+      rev: Number.isFinite(Number(t.rev)) ? Number(t.rev) : 0,
+    });
   }
   for (const n of notes) {
     if (!Array.isArray(n.doneOn) || !doneDeleted.size) continue;
-    const nUpdated = Date.parse(n.updatedAt) || 0;
     n.doneOn = n.doneOn.filter((d) => {
-      const ts = doneDeleted.get(n.id + ':' + d);
-      return !ts || nUpdated > ts;
+      const t = doneDeleted.get(n.id + ':' + d);
+      return !t || isNewerThanTombstone(n, t.ts, t.rev);
     });
   }
   const aTime = Math.max(newestTimestamp(a.notes), newestTimestamp(a.inventory));
   const bTime = Math.max(newestTimestamp(b.notes), newestTimestamp(b.inventory));
-  const settings = mergeSettings(a.settings, b.settings, aTime, bTime);
+  // Settings have their own timestamp: changing the skin must not depend on
+  // whether a note happened to be edited more recently on one machine.
+  const sa = Date.parse(a.settingsUpdatedAt) || aTime;
+  const sb = Date.parse(b.settingsUpdatedAt) || bTime;
+  const settings = mergeSettings(a.settings, b.settings, sa, sb);
   const lastBriefDate = String(a.lastBriefDate || '') > String(b.lastBriefDate || '')
     ? String(a.lastBriefDate || '')
     : String(b.lastBriefDate || '');
@@ -196,6 +245,7 @@ function mergeData(local, remote) {
     version: 1,
     seeded: Boolean(a.seeded) || Boolean(b.seeded) || notes.length > 0 || inventory.length > 0,
     lastBriefDate,
+    settingsUpdatedAt: new Date(Math.max(sa, sb) || Date.now()).toISOString(),
     notes,
     inventory,
     settings,
@@ -203,10 +253,12 @@ function mergeData(local, remote) {
   };
 }
 
-function addTombstone(data, kind, id) {
+function addTombstone(data, kind, id, rev) {
   if (!data || typeof id !== 'string' || !id) return;
   if (!Array.isArray(data.tombstones)) data.tombstones = [];
-  data.tombstones.push({ id, kind, deletedAt: new Date().toISOString() });
+  const t = { id, kind, deletedAt: new Date().toISOString() };
+  if (Number.isFinite(Number(rev)) && Number(rev) > 0) t.rev = Number(rev);
+  data.tombstones.push(t);
   data.tombstones = cleanTombstones(data.tombstones);
 }
 
@@ -263,6 +315,7 @@ module.exports = {
   CONFIG_FILE,
   sha1,
   atomicWrite,
+  writeSyncedFile,
   readJson,
   findOneDriveDir,
   readCloudConfig,

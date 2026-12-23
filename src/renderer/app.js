@@ -40,7 +40,7 @@
     toggleStockVoice: $('toggleStockVoice'), stockVoiceLangGroup: $('stockVoiceLangGroup'), ttsEngine: $('ttsEngine'),
     ttsVoiceGroup: $('ttsVoiceGroup'), brandSub: $('brandSub'), brandSubInput: $('brandSubInput'), brandSubReset: $('brandSubReset'),
     toggleFront: $('toggleFront'), toggleAutostart: $('toggleAutostart'), btnResetPos: $('btnResetPos'), btnQuit: $('btnQuit'),
-    syncStatus: $('syncStatus'), syncHint: $('syncHint'), btnSyncToggle: $('btnSyncToggle'), storageFoot: $('storageFoot'),
+    syncStatus: $('syncStatus'), syncHint: $('syncHint'), btnSyncToggle: $('btnSyncToggle'), btnSyncNow: $('btnSyncNow'), storageFoot: $('storageFoot'),
     colorPopover: $('colorPopover'), noteColorRow: $('noteColorRow'), noteColorAuto: $('noteColorAuto'), noteColorValue: $('noteColorValue'),
     toast: $('toast'), toastIcon: $('toastIcon'), toastMsg: $('toastMsg'), toastAction: $('toastAction'),
   };
@@ -2978,6 +2978,24 @@
         }
       });
     }
+    if (els.btnSyncNow) {
+      els.btnSyncNow.addEventListener('click', async () => {
+        els.btnSyncNow.disabled = true;
+        try {
+          const res = await api.syncNow();
+          if (!res || !res.ok) {
+            showToast((res && res.error) || '同步失败，请再试一次', 'error', { duration: 3000 });
+          } else {
+            syncCloudUI(res);
+            showToast(res.changed ? '已从云端取回最新内容' : '已是最新内容', 'ok', { duration: 2200 });
+          }
+        } catch (_) {
+          showToast('同步失败，请再试一次', 'error', { duration: 3000 });
+        } finally {
+          els.btnSyncNow.disabled = false;
+        }
+      });
+    }
 
     // top-left subtitle: click the words to edit them in place
     if (els.brandSub) els.brandSub.addEventListener('click', startBrandEdit);
@@ -3196,13 +3214,15 @@
       label.textContent = '已开启 · ' + (st.cloudDir || 'OneDrive');
       if (dot) dot.title = st.cloudDir || '';
       els.btnSyncToggle.textContent = '关闭同步';
-      if (els.storageFoot) els.storageFoot.textContent = '已与 OneDrive 自动同步';
+      if (els.btnSyncNow) els.btnSyncNow.hidden = false;
+      if (els.storageFoot) els.storageFoot.textContent = st.conflicts ? ('已同步 · 正在合并 ' + st.conflicts + ' 个冲突副本') : '已与 OneDrive 自动同步';
       if (els.syncHint) {
-        els.syncHint.textContent = '数据文件：' + (st.cloudDir || '') + '\\hibi-data.json。两台电脑登录同一个微软账号即可自动同步；便签、存货和删除记录都会同步，窗口位置留在各自电脑。';
+        els.syncHint.textContent = '数据文件：' + (st.cloudDir || '') + '\\hibi-data.json。两台电脑登录同一个微软账号即可自动同步；便签、存货和删除记录都会同步，窗口位置留在各自电脑。若另一台刚改动还没出现，点「立即同步」。';
       }
     } else {
       label.textContent = st && st.oneDriveReady ? '未开启 · OneDrive 可用' : '未开启 · 需先登录 OneDrive';
       els.btnSyncToggle.textContent = '开启同步';
+      if (els.btnSyncNow) els.btnSyncNow.hidden = true;
       if (els.storageFoot) els.storageFoot.textContent = '便签只保存在这台电脑';
     }
   }

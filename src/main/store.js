@@ -185,6 +185,8 @@ class Store {
     base.seeded = Boolean(parsed.seeded) || base.notes.length > 0;
     base.version = 1;
     base.lastBriefDate = typeof parsed.lastBriefDate === 'string' && isValidDateKey(parsed.lastBriefDate) ? parsed.lastBriefDate : '';
+    base.settingsUpdatedAt = typeof parsed.settingsUpdatedAt === 'string' && Number.isFinite(Date.parse(parsed.settingsUpdatedAt))
+      ? parsed.settingsUpdatedAt : '';
     if (Array.isArray(parsed.inventory)) {
       const seenStock = new Set();
       base.inventory = parsed.inventory
@@ -221,6 +223,7 @@ class Store {
       doneOn: repeat ? cleanDoneOn(n.doneOn) : [],
       createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
       updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
+      rev: Number.isFinite(Number(n.rev)) ? Math.max(0, Math.round(Number(n.rev))) : 0,
     };
   }
 
@@ -237,6 +240,7 @@ class Store {
       expiry: cleanExpiry(it.expiry),
       createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
       updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
+      rev: Number.isFinite(Number(it.rev)) ? Math.max(0, Math.round(Number(it.rev))) : 0,
     };
   }
 
@@ -338,6 +342,40 @@ class Store {
     this._save();
   }
 
+  // Monotonic per-item revision. Each mutation bumps the global counter so merge
+  // order does not depend on the two computers having perfectly synced clocks.
+  _bump() {
+    this.data.rev = Math.max(Number(this.data.rev) || 0, this._maxRev()) + 1;
+    return this.data.rev;
+  }
+
+  _maxRev() {
+    let max = 0;
+    for (const list of [this.data.notes, this.data.inventory]) {
+      for (const item of Array.isArray(list) ? list : []) {
+        max = Math.max(max, Number(item && item.rev) || 0);
+      }
+    }
+    for (const t of Array.isArray(this.data.tombstones) ? this.data.tombstones : []) {
+      max = Math.max(max, Number(t && t.rev) || 0);
+    }
+    return max;
+  }
+
+  _touch(item) {
+    const rev = this._bump();
+    item.updatedAt = new Date().toISOString();
+    item.rev = rev;
+    return rev;
+  }
+
+  _removeFoldedConflictCopies() {
+    if (!this.cloudDir) return;
+    for (const copy of cloud.findConflictCopies(this.cloudDir)) {
+      try { fs.unlinkSync(copy); } catch (_) { /* ignore transient cloud locks */ }
+    }
+  }
+
   // Before writing, fold in anything the other computer (or a cloud conflict copy)
   // has saved since our last read. Deletes travel via tombstones so removing a note
   // on one machine doesn't resurrect it on the other.
@@ -354,6 +392,8 @@ class Store {
     merged.settings = Object.assign({}, this.data.settings, {
       bounds: this.data.settings.bounds || null,
     });
+    merged.settingsUpdatedAt = this.data.settingsUpdatedAt || new Date().toISOString();
+    merged.rev = Math.max(Number(this.data.rev) || 0, Number(merged.rev) || 0);
     this.data = this._sanitizeData(merged);
   }
 
@@ -361,8 +401,10 @@ class Store {
     try {
       this._mergeDiskBeforeSave();
       const text = JSON.stringify(this.data, null, 2);
-      cloud.atomicWrite(this.file, text);
+      if (this.cloudDir) cloud.writeSyncedFile(this.file, text);
+      else cloud.atomicWrite(this.file, text);
       this._lastWrittenHash = cloud.sha1(text);
+      this._removeFoldedConflictCopies();
     } catch (err) {
       // Last resort: try a direct write so a rename lock does not lose data.
       try {
@@ -393,36 +435,38 @@ class Store {
 
   // Called by the main-process watcher when the cloud-synced file changes externally.
   reloadFromDisk() {
+    const copies = this.cloudDir ? cloud.findConflictCopies(this.cloudDir) : [];
     const sources = [cloud.readJson(this.file)];
-    if (this.cloudDir) {
-      for (const copy of cloud.findConflictCopies(this.cloudDir)) sources.push(cloud.readJson(copy));
-    }
+    for (const copy of copies) sources.push(cloud.readJson(copy));
     let merged = this.data;
     for (const src of sources) {
-      if (src) merged = cloud.mergeData(src, merged);
+      if (src) merged = cloud.mergeData(merged, src);
     }
     merged.settings = Object.assign({}, merged.settings, {
       bounds: this.data.settings.bounds || null,
     });
+    merged.rev = Math.max(Number(this.data.rev) || 0, Number(merged.rev) || 0);
     merged = this._sanitizeData(merged);
     const before = JSON.stringify(this.data);
     const after = JSON.stringify(merged);
     const changed = before !== after;
     if (changed) this.data = merged;
-    const hash = this.getDiskHash();
-    if (hash !== this._lastWrittenHash) {
-      this._lastWrittenHash = hash;
-    }
-    // Always persist a merged change (e.g. a folded-in conflict copy) back to the
-    // main file so the other computer and the next launch see it too.
-    if (changed) {
+    // Treat whatever is currently on disk as observed so the watcher does not
+    // re-enter on its own read. Do NOT write back just because canonical JSON
+    // formatting differs: that extra write is what makes OneDrive emit conflict
+    // copies and repeatedly clobber the other computer's updates.
+    this._lastWrittenHash = this.getDiskHash();
+    // Only persist when we actually folded conflict copies into the main file.
+    if (copies.length) {
       try {
         const text = JSON.stringify(this.data, null, 2);
         const want = cloud.sha1(text);
         if (this.getDiskHash() !== want) {
-          cloud.atomicWrite(this.file, text);
+          if (this.cloudDir) cloud.writeSyncedFile(this.file, text);
+          else cloud.atomicWrite(this.file, text);
           this._lastWrittenHash = want;
         }
+        this._removeFoldedConflictCopies();
       } catch (_) { /* ignore transient cloud locks */ }
     }
     return { changed, state: this.getState() };
@@ -436,8 +480,10 @@ class Store {
     const disk = cloud.readJson(this.file);
     if (disk) this.data = this._sanitizeData(cloud.mergeData(disk, this.data));
     const text = JSON.stringify(this.data, null, 2);
-    cloud.atomicWrite(this.file, text);
+    if (this.cloudDir) cloud.writeSyncedFile(this.file, text);
+    else cloud.atomicWrite(this.file, text);
     this._lastWrittenHash = cloud.sha1(text);
+    this._removeFoldedConflictCopies();
     return this.getState();
   }
 
@@ -476,6 +522,7 @@ class Store {
       doneOn: [],
       createdAt: now,
       updatedAt: now,
+      rev: this._bump(),
     };
     this.data.notes.push(note);
     this._save();
@@ -523,7 +570,7 @@ class Store {
       }
     }
     if (changed) {
-      note.updatedAt = new Date().toISOString();
+      this._touch(note);
       this._save();
     }
     return JSON.parse(JSON.stringify(note));
@@ -544,7 +591,7 @@ class Store {
         note.doneOn.push(occDate);
         note.doneOn = cleanDoneOn(note.doneOn);
       }
-      note.updatedAt = new Date().toISOString();
+      this._touch(note);
       if (hadTomb) {
         this.data.tombstones = this.data.tombstones.filter((t) => !(t.kind === 'done' && t.id === doneKey));
       }
@@ -561,8 +608,8 @@ class Store {
     const idx = note.doneOn.indexOf(occDate);
     if (idx >= 0) {
       note.doneOn.splice(idx, 1);
-      note.updatedAt = new Date().toISOString();
-      cloud.addTombstone(this.data, 'done', id + ':' + occDate);
+      const rev = this._touch(note);
+      cloud.addTombstone(this.data, 'done', id + ':' + occDate, rev);
       this._save();
     }
     return { ok: true, note: JSON.parse(JSON.stringify(note)) };
@@ -572,7 +619,7 @@ class Store {
     const idx = this.data.notes.findIndex((n) => n.id === id);
     if (idx < 0) return null;
     const [note] = this.data.notes.splice(idx, 1);
-    cloud.addTombstone(this.data, 'note', id);
+    cloud.addTombstone(this.data, 'note', id, this._bump());
     this._save();
     return { note: JSON.parse(JSON.stringify(note)), index: idx };
   }
@@ -584,7 +631,7 @@ class Store {
     if (existing) return JSON.parse(JSON.stringify(existing));
     const at = Math.max(0, Math.min(this.data.notes.length, Number.isFinite(Number(index)) ? Math.round(Number(index)) : this.data.notes.length));
     // Restoring is a newer edit than the delete tombstone, so it wins on merge.
-    clean.updatedAt = new Date().toISOString();
+    this._touch(clean);
     this.data.notes.splice(at, 0, clean);
     if (Array.isArray(this.data.tombstones)) {
       this.data.tombstones = this.data.tombstones.filter((t) => !(t.kind === 'note' && t.id === clean.id));
@@ -602,6 +649,7 @@ class Store {
     }
     candidate.bounds = this.data.settings.bounds;
     this.data.settings = this._sanitizeSettings(candidate, this.data.settings);
+    this.data.settingsUpdatedAt = new Date().toISOString();
     this._save();
     return JSON.parse(JSON.stringify(this.data.settings));
   }
@@ -620,11 +668,11 @@ class Store {
       it.name.toLowerCase() === name.toLowerCase() && (it.expiry || null) === expiry);
     if (existing) {
       if (existing.count < 999) existing.count += 1;
-      existing.updatedAt = now;
+      this._touch(existing);
       this._save();
       return { ok: true, item: JSON.parse(JSON.stringify(existing)), existed: true };
     }
-    const item = { id: crypto.randomUUID(), name, count: 1, expiry, createdAt: now, updatedAt: now };
+    const item = { id: crypto.randomUUID(), name, count: 1, expiry, createdAt: now, updatedAt: now, rev: this._bump() };
     this.data.inventory.push(item);
     this._save();
     return { ok: true, item: JSON.parse(JSON.stringify(item)), existed: false };
@@ -644,15 +692,15 @@ class Store {
       it.id !== id && it.name.toLowerCase() === name.toLowerCase() && (it.expiry || null) === (item.expiry || null));
     if (twin) {
       twin.count = clampStockCount(twin.count + item.count);
-      twin.updatedAt = now;
+      this._touch(twin);
       const index = this.data.inventory.indexOf(item);
       this.data.inventory.splice(index, 1);
-      cloud.addTombstone(this.data, 'stock', id);
+      cloud.addTombstone(this.data, 'stock', id, this._bump());
       this._save();
       return { item: JSON.parse(JSON.stringify(twin)), changed: true, merged: true, removedId: id, index };
     }
     item.name = name;
-    item.updatedAt = now;
+    this._touch(item);
     this._save();
     return { item: JSON.parse(JSON.stringify(item)), changed: true };
   }
@@ -665,7 +713,7 @@ class Store {
       return { item: JSON.parse(JSON.stringify(item)), changed: false };
     }
     item.expiry = next;
-    item.updatedAt = new Date().toISOString();
+    this._touch(item);
     this._save();
     return { item: JSON.parse(JSON.stringify(item)), changed: true };
   }
@@ -679,7 +727,7 @@ class Store {
     const changed = next !== item.count;
     if (changed) {
       item.count = next;
-      item.updatedAt = new Date().toISOString();
+      this._touch(item);
       this._save();
     }
     return { item: JSON.parse(JSON.stringify(item)), changed, delta: step };
@@ -689,7 +737,7 @@ class Store {
     const idx = this.data.inventory.findIndex((it) => it.id === id);
     if (idx < 0) return null;
     const [item] = this.data.inventory.splice(idx, 1);
-    cloud.addTombstone(this.data, 'stock', id);
+    cloud.addTombstone(this.data, 'stock', id, this._bump());
     this._save();
     return { item: JSON.parse(JSON.stringify(item)), index: idx };
   }
@@ -700,7 +748,7 @@ class Store {
     const existing = this.data.inventory.find((it) => it.id === clean.id);
     if (existing) return JSON.parse(JSON.stringify(existing));
     const at = Math.max(0, Math.min(this.data.inventory.length, Number.isFinite(Number(index)) ? Math.round(Number(index)) : this.data.inventory.length));
-    clean.updatedAt = new Date().toISOString();
+    this._touch(clean);
     this.data.inventory.splice(at, 0, clean);
     if (Array.isArray(this.data.tombstones)) {
       this.data.tombstones = this.data.tombstones.filter((t) => !(t.kind === 'stock' && t.id === clean.id));

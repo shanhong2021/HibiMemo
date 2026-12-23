@@ -6,6 +6,7 @@ const fs = require('fs');
 const assert = require('assert');
 const { _electron: electron } = require('playwright-core');
 const cloud = require('../src/main/cloud');
+const { Store } = require('../src/main/store');
 
 const root = path.resolve(__dirname, '..');
 const base = path.join(root, '.test-data', 'e2e-sync');
@@ -86,6 +87,43 @@ async function waitFor(fn, label, timeout = 7000) {
   assert.strictEqual(merged.settings.skin, 'mint');
   assert.strictEqual(merged.settings.bounds.x, 10, 'local bounds must win');
   ok('合并按 updatedAt 取新、Done 记录取并集、墓碑传播删除、窗口位置不跨设备');
+
+  // Monotonic revision beats wall-clock, so a computer with a slightly slow clock
+  // does not lose its edits on every merge.
+  const revLeft = { notes: [{ id: 'x', text: 'rev-12', date: '2026-12-23', updatedAt: '2026-12-23T09:00:00.000Z', rev: 12, doneOn: [] }], settings: {}, tombstones: [] };
+  const revRight = { notes: [{ id: 'x', text: 'rev-11', date: '2026-12-23', updatedAt: '2026-12-23T10:00:00.000Z', rev: 11, doneOn: [] }], settings: {}, tombstones: [] };
+  assert.strictEqual(cloud.mergeData(revLeft, revRight).notes[0].text, 'rev-12');
+  ok('单调递增修订号优先于系统时间，避免两台时钟偏差导致单向覆盖');
+
+  // Reloading an external cloud update must not immediately rewrite the file
+  // (that extra write is what makes OneDrive emit conflict copies), and folded
+  // conflict copies must be cleaned up.
+  const unitDir = path.join(base, 'unit-store');
+  const unitCloud = path.join(unitDir, 'cloud');
+  fs.mkdirSync(unitCloud, { recursive: true });
+  const unitFile = path.join(unitCloud, 'hibi-data.json');
+  const unitStore = new Store(unitDir, unitFile, unitCloud);
+  const externalText = JSON.stringify({
+    version: 1, seeded: true, lastBriefDate: '',
+    notes: [{ id: 'ext-1', text: '另一台的新便签', date: '2026-12-23', createdAt: t1, updatedAt: t2, doneOn: [], rev: 50 }],
+    inventory: [], settings: { skin: 'mint', bounds: null }, tombstones: [],
+  }, null, 2);
+  cloud.writeSyncedFile(unitFile, externalText);
+  const extMtime = fs.statSync(unitFile).mtimeMs;
+  const reload = unitStore.reloadFromDisk();
+  assert.strictEqual(reload.changed, true);
+  assert.strictEqual(fs.readFileSync(unitFile, 'utf8'), externalText, 'external update must not be rewritten back');
+  assert.strictEqual(fs.statSync(unitFile).mtimeMs, extMtime, 'no redundant write-back');
+  assert.strictEqual(fs.readdirSync(unitCloud).filter((n) => n.includes('.tmp-')).length, 0, 'in-place write leaves no tmp file');
+  const conflictCopy = path.join(unitCloud, 'hibi-data-HONOR16.json');
+  fs.writeFileSync(conflictCopy, JSON.stringify({
+    version: 1, seeded: true, notes: [{ id: 'ext-2', text: '冲突副本便签', date: '2026-12-23', createdAt: t1, updatedAt: t2, doneOn: [], rev: 51 }],
+    inventory: [], settings: {}, tombstones: [],
+  }, null, 2));
+  unitStore.reloadFromDisk();
+  assert.strictEqual(fs.existsSync(conflictCopy), false, 'folded conflict copy is removed');
+  assert.ok(unitStore.data.notes.some((n) => n.text === '冲突副本便签'));
+  ok('外部更新不回写、冲突副本合并后自动清理（避免 OneDrive 反复冲突）');
 
   // Pre-seed both machines with identical cloud config pointing to one shared folder.
   const cfg = { mode: 'cloud', provider: 'onedrive', cloudDir };

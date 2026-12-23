@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('hibi', {
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   syncStatus: () => ipcRenderer.invoke('sync:status'),
   syncToggle: (enable, cloudDir) => ipcRenderer.invoke('sync:toggle', Boolean(enable), cloudDir || null),
+  syncNow: () => ipcRenderer.invoke('sync:now'),
 
   addStock: (name, expiry) => ipcRenderer.invoke('stock:add', { name, expiry: expiry || null }),
   setStockExpiry: (id, expiry) => ipcRenderer.invoke('stock:expiry', { id, expiry: expiry || null }),
