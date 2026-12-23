@@ -1,0 +1,16 @@
+# dependencies & build output
+node_modules/
+dist/
+*.log
+
+# local test / probe data and workspace notes
+.test-data/
+.workbuddy/
+
+# large offline speech-recognition binaries (bundled into the release exe; see README)
+resources/whisper/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini

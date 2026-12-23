@@ -1,0 +1,591 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const SKINS = ['cream', 'sakura', 'mint', 'night'];
+const VOICE_LANGS = ['auto', 'zh', 'ja', 'en'];
+const PIN_MODES = ['desktop', 'front'];
+const STOCK_VOICE_LANGS = ['auto', 'zh', 'ja'];
+const TTS_VOICES = ['cute', 'xiaoxiao', 'xiaoyi', 'nanami', 'system'];
+const REMINDER_LANG_VERSION = 2;
+const DEFAULT_BRAND_SUB = '冰箱便签';
+const BRAND_SUB_MAX = 10;
+const REPEAT_RULES = ['daily', 'weekly', 'monthly', 'monthly-last', 'yearly'];
+const DONE_ON_LIMIT = 80;
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const DEFAULT_SETTINGS = Object.freeze({
+  skin: 'night',          // night = dark glass, fits dark wallpapers best
+  transparency: 42,       // 0 = solid paper, 100 = fully transparent skin (text stays)
+  baseTextColor: null,    // null = follow skin ink
+  accentColor: null,      // null = follow skin accent (buttons: 自动 / 今日 / 昨日 / 贴上 …)
+  voiceLang: 'auto',
+  pinMode: 'front',       // front = always on top (visible right away), desktop = pinned under normal windows
+  openAtLogin: false,
+  stockVoice: true,       // speak a reminder when a stock item drops to 1 or 0
+  stockVoiceLang: 'ja',   // food reminders default to Japanese (names are usually Japanese); zh / auto also available
+  reminderLangVersion: REMINDER_LANG_VERSION, // v2: legacy 'auto' is migrated to the Japanese default once
+  ttsVoice: 'cute',       // reminder voice: cute (ja childlike) / xiaoxiao / xiaoyi / nanami (neural) or system (SAPI)
+  brandSub: DEFAULT_BRAND_SUB, // editable subtitle next to HibiMemo in the top-left pill
+  morningBrief: true,     // read today's to-dos and low stock aloud on the first morning launch
+  weatherBrief: true,     // also read local weather at the end of the morning briefing (needs network)
+  calendarOpen: false,    // calendar starts folded to a slim bar so the to-dos stay in front
+  calMode: 'jp',          // 'jp' = Japanese calendar, 'cn' = Chinese almanac
+  bounds: null,
+});
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function dateKey(d) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function isValidDateKey(key) {
+  if (typeof key !== 'string' || !DATE_RE.test(key)) return false;
+  const p = key.split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2]);
+  return d.getFullYear() === p[0] && d.getMonth() === p[1] - 1 && d.getDate() === p[2];
+}
+
+function cleanColor(value) {
+  if (value === null || value === undefined || value === '' || value === 'auto') return null;
+  if (typeof value !== 'string' || !HEX_RE.test(value.trim())) return undefined;
+  return value.trim().toLowerCase();
+}
+
+// Top-left subtitle ("冰箱便签" by default). Anything unusable or empty falls back to the default.
+function cleanBrandSub(value) {
+  if (typeof value !== 'string') return DEFAULT_BRAND_SUB;
+  const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return DEFAULT_BRAND_SUB;
+  return Array.from(text).slice(0, BRAND_SUB_MAX).join('');
+}
+
+function cleanText(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim()
+    .slice(0, 600);
+}
+
+function cleanStockName(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 20);
+}
+
+function cleanExpiry(value) {
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  return isValidDateKey(v) ? v : null;
+}
+
+function cleanRepeat(value) {
+  if (value === null || value === undefined || value === '' || value === 'none') return null;
+  return typeof value === 'string' && REPEAT_RULES.includes(value) ? value : null;
+}
+
+function cleanRepeatDay(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 31 ? n : null;
+}
+
+function cleanRepeatWeekday(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
+}
+
+// Dates on which a recurring task was ticked off (kept sorted, de-duplicated, recent only).
+function cleanDoneOn(value) {
+  if (!Array.isArray(value)) return [];
+  const uniq = Array.from(new Set(value.filter((k) => isValidDateKey(k)))).sort();
+  return uniq.slice(-DONE_ON_LIMIT);
+}
+
+function clampStockCount(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(999, n));
+}
+
+class Store {
+  constructor(dataDir) {
+    this.dataDir = dataDir;
+    this.file = path.join(dataDir, 'hibi-data.json');
+    this.data = this._load();
+    if (!this.data.seeded) {
+      this._seed();
+    }
+  }
+
+  _defaults() {
+    return {
+      version: 1,
+      seeded: false,
+      lastBriefDate: '',
+      notes: [],
+      inventory: [],
+      settings: Object.assign({}, DEFAULT_SETTINGS),
+    };
+  }
+
+  _load() {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+    } catch (_) { /* ignore */ }
+
+    if (!fs.existsSync(this.file)) {
+      return this._defaults();
+    }
+
+    try {
+      const raw = fs.readFileSync(this.file, 'utf8');
+      const parsed = JSON.parse(raw);
+      const base = this._defaults();
+      if (!parsed || typeof parsed !== 'object') throw new Error('bad data');
+
+      Object.assign(base, parsed);
+      base.settings = this._sanitizeSettings(Object.assign({}, base.settings || {}), parsed.settings || {});
+      if (!Array.isArray(base.notes)) base.notes = [];
+      const seen = new Set();
+      base.notes = base.notes
+        .map((n) => this._sanitizeLoadedNote(n))
+        .filter((n) => {
+          if (!n || seen.has(n.id)) return false;
+          seen.add(n.id);
+          return true;
+        });
+      base.seeded = Boolean(parsed.seeded) || base.notes.length > 0;
+      base.version = 1;
+      base.lastBriefDate = typeof parsed.lastBriefDate === 'string' && isValidDateKey(parsed.lastBriefDate) ? parsed.lastBriefDate : '';
+      if (Array.isArray(parsed.inventory)) {
+        const seenStock = new Set();
+        base.inventory = parsed.inventory
+          .map((it) => this._sanitizeLoadedStock(it))
+          .filter((it) => {
+            if (!it || seenStock.has(it.id)) return false;
+            seenStock.add(it.id);
+            return true;
+          });
+      } else {
+        base.inventory = [];
+      }
+      return base;
+    } catch (err) {
+      // Keep the broken file aside, then start fresh.
+      try {
+        const backup = this.file + '.corrupt-' + Date.now();
+        fs.copyFileSync(this.file, backup);
+      } catch (_) { /* ignore */ }
+      return this._defaults();
+    }
+  }
+
+  _sanitizeLoadedNote(n) {
+    if (!n || typeof n !== 'object') return null;
+    const text = cleanText(n.text);
+    if (!text) return null;
+    if (!isValidDateKey(n.date)) return null;
+    const color = cleanColor(n.color);
+    const created = Date.parse(n.createdAt);
+    const updated = Date.parse(n.updatedAt);
+    const repeat = cleanRepeat(n.repeat);
+    return {
+      id: typeof n.id === 'string' && n.id ? n.id : crypto.randomUUID(),
+      text,
+      date: n.date,
+      color: color === undefined ? null : color,
+      repeat,
+      repeatDay: repeat === 'monthly' ? cleanRepeatDay(n.repeatDay) : null,
+      repeatWeekday: repeat === 'weekly' ? cleanRepeatWeekday(n.repeatWeekday) : null,
+      doneOn: repeat ? cleanDoneOn(n.doneOn) : [],
+      createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
+      updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
+    };
+  }
+
+  _sanitizeLoadedStock(it) {
+    if (!it || typeof it !== 'object') return null;
+    const name = cleanStockName(it.name);
+    if (!name) return null;
+    const created = Date.parse(it.createdAt);
+    const updated = Date.parse(it.updatedAt);
+    return {
+      id: typeof it.id === 'string' && it.id ? it.id : crypto.randomUUID(),
+      name,
+      count: clampStockCount(it.count),
+      expiry: cleanExpiry(it.expiry),
+      createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
+      updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
+    };
+  }
+
+  _sanitizeSettings(incoming, original) {
+    const out = Object.assign({}, DEFAULT_SETTINGS);
+    const src = incoming || {};
+    if (SKINS.includes(src.skin)) out.skin = src.skin;
+    if (Number.isFinite(Number(src.transparency))) {
+      out.transparency = Math.max(0, Math.min(100, Math.round(Number(src.transparency))));
+    }
+    const color = cleanColor(src.baseTextColor);
+    out.baseTextColor = color === undefined ? null : color;
+    const accent = cleanColor(src.accentColor);
+    out.accentColor = accent === undefined ? null : accent;
+    if (VOICE_LANGS.includes(src.voiceLang)) out.voiceLang = src.voiceLang;
+    if (PIN_MODES.includes(src.pinMode)) out.pinMode = src.pinMode;
+    out.openAtLogin = Boolean(src.openAtLogin);
+    out.stockVoice = src.stockVoice === undefined ? true : Boolean(src.stockVoice);
+    // Food reminders now default to Japanese. Old data saved before v2 still says 'auto' (the old
+    // default) — move it to 'ja' once; a later explicit choice of 自动 / 中文 is kept as is.
+    const legacyAuto = src.stockVoiceLang === 'auto' && Number(src.reminderLangVersion) !== REMINDER_LANG_VERSION;
+    if (legacyAuto) out.stockVoiceLang = 'ja';
+    else out.stockVoiceLang = STOCK_VOICE_LANGS.includes(src.stockVoiceLang) ? src.stockVoiceLang : 'ja';
+    out.reminderLangVersion = REMINDER_LANG_VERSION;
+    out.ttsVoice = TTS_VOICES.includes(src.ttsVoice) ? src.ttsVoice : 'cute';
+    out.brandSub = cleanBrandSub(src.brandSub);
+    out.morningBrief = src.morningBrief === undefined ? true : Boolean(src.morningBrief);
+    out.weatherBrief = src.weatherBrief === undefined ? true : Boolean(src.weatherBrief);
+    out.calendarOpen = Boolean(src.calendarOpen);
+    out.calMode = src.calMode === 'cn' ? 'cn' : 'jp';
+
+    const b = original && original.bounds ? original.bounds : src.bounds;
+    if (b && typeof b === 'object') {
+      const nums = ['x', 'y', 'width', 'height'].map((k) => Number(b[k]));
+      if (nums.every((n) => Number.isFinite(n))) {
+        out.bounds = {
+          x: Math.round(nums[0]),
+          y: Math.round(nums[1]),
+          width: Math.max(360, Math.min(680, Math.round(nums[2]))),
+          height: Math.max(560, Math.min(1300, Math.round(nums[3]))),
+        };
+      }
+    }
+    return out;
+  }
+
+  _seed() {
+    const now = new Date();
+    const today = dateKey(now);
+    const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 18, 30, 0, 0);
+    const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
+    const iso = (t) => new Date(t).toISOString();
+    const minutesAgo = (m) => iso(now.getTime() - m * 60000);
+
+    this.data.notes = [
+      {
+        id: crypto.randomUUID(),
+        text: '今天 18:00 前，把冰箱里的布丁吃掉 🍮',
+        date: today,
+        color: null,
+        repeat: null,
+        repeatDay: null,
+        repeatWeekday: null,
+        doneOn: [],
+        createdAt: minutesAgo(5),
+        updatedAt: minutesAgo(5),
+      },
+      {
+        id: crypto.randomUUID(),
+        text: '给窗台的小薄荷浇水 🌿',
+        date: dateKey(yesterdayDate),
+        color: null,
+        repeat: null,
+        repeatDay: null,
+        repeatWeekday: null,
+        doneOn: [],
+        createdAt: iso(yesterdayDate.getTime()),
+        updatedAt: iso(yesterdayDate.getTime()),
+      },
+      {
+        id: crypto.randomUUID(),
+        text: '明天出门前，把明信片寄掉 ✉️',
+        date: dateKey(tomorrowDate),
+        color: null,
+        repeat: null,
+        repeatDay: null,
+        repeatWeekday: null,
+        doneOn: [],
+        createdAt: minutesAgo(1),
+        updatedAt: minutesAgo(1),
+      },
+    ];
+    this.data.inventory = [
+      { id: crypto.randomUUID(), name: '纳豆', count: 1, expiry: null, createdAt: minutesAgo(30), updatedAt: minutesAgo(30) },
+      { id: crypto.randomUUID(), name: '鸡蛋', count: 3, expiry: null, createdAt: minutesAgo(31), updatedAt: minutesAgo(31) },
+      { id: crypto.randomUUID(), name: '牛奶', count: 2, expiry: null, createdAt: minutesAgo(32), updatedAt: minutesAgo(32) },
+    ];
+    this.data.seeded = true;
+    this._save();
+  }
+
+  _save() {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const tmp = this.file + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
+      fs.renameSync(tmp, this.file);
+    } catch (err) {
+      // Last resort: try a direct write so a rename lock does not lose data.
+      try {
+        fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2), 'utf8');
+      } catch (err2) {
+        console.error('[store] save failed:', err2.message);
+      }
+    }
+  }
+
+  getState() {
+    return JSON.parse(JSON.stringify({
+      notes: this.data.notes,
+      inventory: this.data.inventory,
+      settings: this.data.settings,
+      lastBriefDate: this.data.lastBriefDate || '',
+    }));
+  }
+
+  setLastBriefDate(key) {
+    if (!isValidDateKey(key)) return;
+    this.data.lastBriefDate = key;
+    this._save();
+  }
+
+  addNote(input) {
+    const text = cleanText(input && input.text);
+    if (!text) return { ok: false, error: '便签内容是空的' };
+    const date = input && isValidDateKey(input.date) ? input.date : dateKey(new Date());
+    const color = cleanColor(input && input.color);
+    const repeat = cleanRepeat(input && input.repeat);
+    const repeatDay = repeat === 'monthly' ? cleanRepeatDay(input && input.repeatDay) : null;
+    const repeatWeekday = repeat === 'weekly' ? cleanRepeatWeekday(input && input.repeatWeekday) : null;
+    const now = new Date().toISOString();
+    const note = {
+      id: crypto.randomUUID(),
+      text,
+      date,
+      color: color === undefined ? null : color,
+      repeat,
+      repeatDay,
+      repeatWeekday,
+      doneOn: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.notes.push(note);
+    this._save();
+    return { ok: true, note: JSON.parse(JSON.stringify(note)) };
+  }
+
+  updateNote(id, patch) {
+    const note = this.data.notes.find((n) => n.id === id);
+    if (!note || !patch || typeof patch !== 'object') return null;
+    let changed = false;
+
+    if (Object.prototype.hasOwnProperty.call(patch, 'text')) {
+      const text = cleanText(patch.text);
+      if (text && text !== note.text) {
+        note.text = text;
+        changed = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'date') && isValidDateKey(patch.date)) {
+      if (note.date !== patch.date) {
+        note.date = patch.date;
+        changed = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'color')) {
+      const color = cleanColor(patch.color);
+      if (color !== undefined) {
+        const next = color;
+        if (note.color !== next) {
+          note.color = next;
+          changed = true;
+        }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'repeat')) {
+      const nextRepeat = cleanRepeat(patch.repeat);
+      const nextDay = nextRepeat === 'monthly' ? cleanRepeatDay(patch.repeatDay) : null;
+      const nextWeekday = nextRepeat === 'weekly' ? cleanRepeatWeekday(patch.repeatWeekday) : null;
+      if ((note.repeat || null) !== nextRepeat || (note.repeatDay || null) !== nextDay || (note.repeatWeekday === undefined ? null : note.repeatWeekday) !== nextWeekday) {
+        if ((note.repeat || null) !== nextRepeat) note.doneOn = [];
+        note.repeat = nextRepeat;
+        note.repeatDay = nextDay;
+        note.repeatWeekday = nextWeekday;
+        changed = true;
+      }
+    }
+    if (changed) {
+      note.updatedAt = new Date().toISOString();
+      this._save();
+    }
+    return JSON.parse(JSON.stringify(note));
+  }
+
+  // Tick off one occurrence of a recurring task. The template stays so it reminds again next time.
+  completeNoteOccurrence(id, occDate) {
+    if (!isValidDateKey(occDate)) return null;
+    const note = this.data.notes.find((n) => n.id === id);
+    if (!note || !cleanRepeat(note.repeat)) return null;
+    if (occDate < note.date) return { ok: false, error: '早于定期开始日期' };
+    if (!Array.isArray(note.doneOn)) note.doneOn = [];
+    if (!note.doneOn.includes(occDate)) {
+      note.doneOn.push(occDate);
+      note.doneOn = cleanDoneOn(note.doneOn);
+      note.updatedAt = new Date().toISOString();
+      this._save();
+    }
+    return { ok: true, note: JSON.parse(JSON.stringify(note)) };
+  }
+
+  uncompleteNoteOccurrence(id, occDate) {
+    if (!isValidDateKey(occDate)) return null;
+    const note = this.data.notes.find((n) => n.id === id);
+    if (!note) return null;
+    if (!Array.isArray(note.doneOn)) note.doneOn = [];
+    const idx = note.doneOn.indexOf(occDate);
+    if (idx >= 0) {
+      note.doneOn.splice(idx, 1);
+      note.updatedAt = new Date().toISOString();
+      this._save();
+    }
+    return { ok: true, note: JSON.parse(JSON.stringify(note)) };
+  }
+
+  deleteNote(id) {
+    const idx = this.data.notes.findIndex((n) => n.id === id);
+    if (idx < 0) return null;
+    const [note] = this.data.notes.splice(idx, 1);
+    this._save();
+    return { note: JSON.parse(JSON.stringify(note)), index: idx };
+  }
+
+  restoreNote(note, index) {
+    const clean = this._sanitizeLoadedNote(note);
+    if (!clean) return null;
+    const existing = this.data.notes.find((n) => n.id === clean.id);
+    if (existing) return JSON.parse(JSON.stringify(existing));
+    const at = Math.max(0, Math.min(this.data.notes.length, Number.isFinite(Number(index)) ? Math.round(Number(index)) : this.data.notes.length));
+    this.data.notes.splice(at, 0, clean);
+    this._save();
+    return JSON.parse(JSON.stringify(clean));
+  }
+
+  updateSettings(patch) {
+    if (!patch || typeof patch !== 'object') return JSON.parse(JSON.stringify(this.data.settings));
+    const candidate = Object.assign({}, this.data.settings);
+    const allowed = ['skin', 'transparency', 'baseTextColor', 'accentColor', 'voiceLang', 'pinMode', 'openAtLogin', 'stockVoice', 'stockVoiceLang', 'ttsVoice', 'brandSub', 'morningBrief', 'weatherBrief', 'calendarOpen', 'calMode'];
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) candidate[key] = patch[key];
+    }
+    candidate.bounds = this.data.settings.bounds;
+    this.data.settings = this._sanitizeSettings(candidate, this.data.settings);
+    this._save();
+    return JSON.parse(JSON.stringify(this.data.settings));
+  }
+
+  // ── fridge stock list ──────────────────────────────────────────
+
+  addStock(input) {
+    const name = cleanStockName(input && input.name);
+    if (!name) return { ok: false, error: '先写存货名称，比如「纳豆」' };
+    const expiry = cleanExpiry(input && input.expiry);
+    if (!Array.isArray(this.data.inventory)) this.data.inventory = [];
+    const now = new Date().toISOString();
+    // Only merge when the name AND the best-before date match. Two packs of 纳豆
+    // with different 賞味期限 (e.g. 25日 and 29日) stay as two separate entries.
+    const existing = this.data.inventory.find((it) =>
+      it.name.toLowerCase() === name.toLowerCase() && (it.expiry || null) === expiry);
+    if (existing) {
+      if (existing.count < 999) existing.count += 1;
+      existing.updatedAt = now;
+      this._save();
+      return { ok: true, item: JSON.parse(JSON.stringify(existing)), existed: true };
+    }
+    const item = { id: crypto.randomUUID(), name, count: 1, expiry, createdAt: now, updatedAt: now };
+    this.data.inventory.push(item);
+    this._save();
+    return { ok: true, item: JSON.parse(JSON.stringify(item)), existed: false };
+  }
+
+  setStockExpiry(id, expiry) {
+    const item = this.data.inventory.find((it) => it.id === id);
+    if (!item) return null;
+    const next = cleanExpiry(expiry);
+    if ((item.expiry || null) === next) {
+      return { item: JSON.parse(JSON.stringify(item)), changed: false };
+    }
+    item.expiry = next;
+    item.updatedAt = new Date().toISOString();
+    this._save();
+    return { item: JSON.parse(JSON.stringify(item)), changed: true };
+  }
+
+  adjustStock(id, delta) {
+    const item = this.data.inventory.find((it) => it.id === id);
+    const d = Number(delta);
+    if (!item || !Number.isFinite(d) || d === 0) return null;
+    const step = d > 0 ? 1 : -1;
+    const next = clampStockCount(item.count + step);
+    const changed = next !== item.count;
+    if (changed) {
+      item.count = next;
+      item.updatedAt = new Date().toISOString();
+      this._save();
+    }
+    return { item: JSON.parse(JSON.stringify(item)), changed, delta: step };
+  }
+
+  removeStock(id) {
+    const idx = this.data.inventory.findIndex((it) => it.id === id);
+    if (idx < 0) return null;
+    const [item] = this.data.inventory.splice(idx, 1);
+    this._save();
+    return { item: JSON.parse(JSON.stringify(item)), index: idx };
+  }
+
+  restoreStock(raw, index) {
+    const clean = this._sanitizeLoadedStock(raw);
+    if (!clean) return null;
+    const existing = this.data.inventory.find((it) => it.id === clean.id);
+    if (existing) return JSON.parse(JSON.stringify(existing));
+    const at = Math.max(0, Math.min(this.data.inventory.length, Number.isFinite(Number(index)) ? Math.round(Number(index)) : this.data.inventory.length));
+    this.data.inventory.splice(at, 0, clean);
+    this._save();
+    return JSON.parse(JSON.stringify(clean));
+  }
+
+  setBounds(bounds) {
+    if (!bounds || typeof bounds !== 'object') return;
+    const nums = ['x', 'y', 'width', 'height'].map((k) => Number(bounds[k]));
+    if (!nums.every((n) => Number.isFinite(n))) return;
+    this.data.settings.bounds = {
+      x: Math.round(nums[0]),
+      y: Math.round(nums[1]),
+      width: Math.max(360, Math.min(680, Math.round(nums[2]))),
+      height: Math.max(560, Math.min(1300, Math.round(nums[3]))),
+    };
+    this._save();
+  }
+}
+
+module.exports = {
+  Store,
+  SKINS,
+  VOICE_LANGS,
+  PIN_MODES,
+  STOCK_VOICE_LANGS,
+  TTS_VOICES,
+  REPEAT_RULES,
+  DEFAULT_SETTINGS,
+};

@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-skin="cream">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HibiMemo 冰箱便签</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- ── Draggable top bar ─────────────────────────────────────── -->
+    <header class="topbar" id="topbar">
+      <div class="brand" title="按住便签任意空白处都能拖动；点一下「冰箱便签」可以改这几个字">
+        <img class="brand-icon" src="../../assets/icon-64.png" alt="" draggable="false">
+        <span class="brand-name">HibiMemo</span>
+        <span class="brand-sep"></span>
+        <button type="button" class="brand-sub" id="brandSub" title="点一下可以改成你喜欢的字，比如「小美的冰箱」" aria-label="修改左上角副标题">冰箱便签</button>
+        <span class="drag-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="icon-btn" id="btnBrief" title="早安播报：念一遍今天的日期、要办的事、快没的存货和当地天气" aria-label="早安播报">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.2l4.3 3.4V6.1L7.2 9.5H4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.6a7.6 7.6 0 0 1 0 10.8"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnSettings" title="设置（皮肤、透明度、字色、语音）" aria-label="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnHide" title="隐藏到系统托盘（不会退出，点托盘图标可再打开）" aria-label="隐藏到系统托盘">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stack">
+      <!-- ── Collapsible month calendar (hidden by default; click the bar to open) ── -->
+      <section class="card calendar-card is-collapsed" id="calendarCard" aria-label="日历" data-cal-mode="jp">
+        <span class="tape tape-mint" aria-hidden="true"></span>
+        <button type="button" class="cal-toggle" id="calToggle" aria-expanded="false" aria-controls="calBody" title="点一下展开日历；再点一下收起，回去看便签">
+          <span class="cal-toggle-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.2v3.6M16 3.2v3.6"/></svg>
+          </span>
+          <span class="cal-toggle-text">
+            <span class="cal-toggle-main" id="calToggleMain">12月23日 周三</span>
+            <span class="cal-toggle-sub" id="calToggleSub">令和8年</span>
+          </span>
+          <span class="cal-toggle-hint" id="calToggleHint">展开日历</span>
+          <svg class="cal-toggle-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="cal-body" id="calBody" hidden>
+        <div class="cal-mode-row">
+          <div class="cal-mode-tabs" role="tablist" aria-label="日历类型">
+            <button type="button" class="cal-mode-tab is-active" id="calModeJp" data-cal-mode="jp" role="tab" aria-selected="true" title="日本日历：法定祝日、年中行事、年号">日本日历</button>
+            <button type="button" class="cal-mode-tab" id="calModeCn" data-cal-mode="cn" role="tab" aria-selected="false" title="中国老黄历：农历、传统节日、二十四节气、宜忌">中国老黄历</button>
+          </div>
+          <button type="button" class="today-btn" id="calToday" title="回到今天，并显示全部便签">今日</button>
+        </div>
+        <div class="cal-head">
+          <button type="button" class="cal-nav" id="calPrev" title="上个月" aria-label="上个月">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <div class="cal-title">
+            <span class="cal-ym" id="calYM">2026年 12月</span>
+            <span class="era-pill" id="calEra">令和8年</span>
+          </div>
+          <button type="button" class="cal-nav" id="calNext" title="下个月" aria-label="下个月">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <div class="cal-weekdays" id="calWeekdays" aria-hidden="true">
+          <span class="sun">日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span class="sat">土</span>
+        </div>
+        <div class="cal-grid" id="calGrid" role="grid" aria-label="月历"></div>
+        <div class="cal-foot">
+          <span class="cal-foot-date" id="calFootDate"></span>
+          <span class="cal-foot-event" id="calFootEvent"></span>
+        </div>
+        <div class="almanac" id="calAlmanac" hidden>
+          <div class="almanac-top">
+            <span class="almanac-lunar" id="alLunar"></span>
+            <span class="almanac-gz" id="alGz"></span>
+          </div>
+          <div class="almanac-yiji">
+            <span class="almanac-yi"><b>宜</b><span id="alYi"></span></span>
+            <span class="almanac-ji"><b>忌</b><span id="alJi"></span></span>
+          </div>
+        </div>
+        </div>
+      </section>
+
+      <!-- ── New note composer ───────────────────────────────────── -->
+      <section class="card composer-card" id="composerCard" aria-label="写新便签">
+        <span class="tape tape-coral" aria-hidden="true"></span>
+        <div class="composer-head">
+          <span class="composer-title"><span class="jp">新しいメモ</span><span class="cn">新便签</span></span>
+          <span class="detect-chip is-today" id="detectChip" aria-live="polite">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>
+            <span id="detectText">今天 · 12/23</span>
+          </span>
+        </div>
+        <div class="composer-input-wrap">
+          <textarea id="noteInput" rows="2" maxlength="600" placeholder="写点什么… 例如「今天 18:00 前交房租」" aria-label="便签内容"></textarea>
+          <div class="voice-panel" id="voicePanel" hidden>
+            <div class="voice-wave" id="voiceWave" aria-hidden="true"></div>
+            <div class="voice-meta">
+              <strong id="voiceStatus">正在听… 0:00</strong>
+              <span id="voiceHint">说完停一下，或再点一次麦克风</span>
+            </div>
+            <button type="button" class="voice-cancel" id="voiceCancel" title="取消录音" aria-label="取消录音">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="composer-actions">
+          <div class="date-pills" role="group" aria-label="选择便签日期">
+            <button type="button" class="date-pill is-active" id="pillAuto" data-date-mode="auto" title="自动：按文字里的「今天 / 昨日 / 12月25日」识别，没写日期就记在今天">自动</button>
+            <button type="button" class="date-pill" data-date-offset="0" title="记在今天">今日</button>
+            <button type="button" class="date-pill" data-date-offset="-1" title="记在昨天">昨日</button>
+            <button type="button" class="date-pill" data-date-offset="1" title="记在明天">明日</button>
+            <span class="date-pick-wrap" id="datePickWrap" title="选择其他日期">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.2v3.6M16 3.2v3.6"/></svg>
+              <input type="date" id="datePickInput" aria-label="选择便签日期" tabindex="-1">
+            </span>
+          </div>
+          <div class="composer-buttons">
+            <button type="button" class="voice-btn" id="btnVoice" title="语音输入：点一下开始说话，再点一下结束（自动断句）" aria-label="语音输入">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.8 21h6.4"/></svg>
+            </button>
+            <button type="button" class="add-btn" id="btnAdd" title="贴在便签墙上（Enter）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>贴上</span>
+            </button>
+          </div>
+        </div>
+        <div class="composer-repeat" id="composerRepeat" role="group" aria-label="定期重复">
+          <span class="repeat-label" title="定期任务：到日子会自动变成今日待办，不用每次重写。文字里写「每个月最后一天」「每周三」「每月25号」等会自动识别">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2.5l3.5 3.5L17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5L3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/></svg>
+            <span>重复</span>
+          </span>
+          <button type="button" class="repeat-pill is-active" data-repeat="none" title="只提醒一次">不重复</button>
+          <button type="button" class="repeat-pill" data-repeat="daily" title="每天自动提醒">每天</button>
+          <button type="button" class="repeat-pill" data-repeat="weekly" title="每周同一天自动提醒（文字里写「每周三」就按周三）">每周</button>
+          <button type="button" class="repeat-pill" data-repeat="monthly" title="每月同一天自动提醒（文字里写「每月25号」就按25号）">每月</button>
+          <button type="button" class="repeat-pill" data-repeat="monthly-last" title="每个月最后一天自动提醒，不用每月重写">每月最后一天</button>
+          <button type="button" class="repeat-pill" data-repeat="yearly" title="每年同一天自动提醒">每年</button>
+        </div>
+      </section>
+
+      <!-- ── Notes + fridge stock ─────────────────────────────────── -->
+      <section class="notes-section" aria-label="便签与冰箱存货">
+        <div class="notes-head">
+          <div class="notes-tabs" role="tablist" aria-label="切换便签和存货">
+            <button type="button" class="notes-tab is-active" id="tabNotes" role="tab" aria-selected="true" title="便签墙">
+              <span class="notes-jp">メモ</span><span class="notes-cn">便签</span>
+              <span class="count-pill" id="notesCount">0 张</span>
+            </button>
+            <button type="button" class="notes-tab" id="tabStock" role="tab" aria-selected="false" title="冰箱存货单：吃掉一个点 −，买回一个点 +，快没了或快到期了会语音提醒">
+              <span class="notes-jp">冷蔵庫</span><span class="notes-cn">存货</span>
+              <span class="count-pill" id="stockCount">0 件</span>
+            </button>
+          </div>
+          <div class="notes-legend" id="notesLegend" title="自动配色：当日任务红字粗体，前一天的任务橙色提醒">
+            <span class="legend-item legend-today"><i></i>今日红字</span>
+            <span class="legend-item legend-yesterday"><i></i>昨日橙字</span>
+          </div>
+          <div class="notes-legend stock-legend" id="stockLegend" hidden title="点 − 吃掉一个，点 + 买回一个；点数字可以再听一遍语音；点 ＋ 賞味期限 记到期日">
+            <span class="legend-item legend-stock-minus">− 吃掉</span>
+            <span class="legend-item legend-stock-plus">+ 补货</span>
+            <span class="legend-item legend-stock-expiry">期限会提醒</span>
+          </div>
+          <button type="button" class="filter-chip" id="filterChip" hidden title="清除日期筛选，显示全部便签">
+            <span id="filterText"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <div class="notes-list" id="notesList"></div>
+        <div class="empty-state" id="emptyState" hidden>
+          <svg class="empty-art" viewBox="0 0 120 96" aria-hidden="true">
+            <rect x="28" y="22" width="64" height="56" rx="9" fill="var(--empty-paper)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M45 12h30l3 11H42z" fill="var(--empty-tape)"/>
+            <path d="M42 42h30M42 52h22M42 62h15" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".45"/>
+            <circle cx="76" cy="64" r="10" fill="var(--accent)"/>
+            <path d="M71.5 64.2l3.2 3.2 5.8-6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M101 20l2 4 4 2-4 2-2 4-2-4-4-2 4-2z" fill="var(--accent-2)" opacity=".8"/>
+          </svg>
+          <p class="empty-title" id="emptyTitle">便签墙空空的</p>
+          <p class="empty-sub" id="emptySub">在上面写一张贴上去吧，完成后点 Done 就能撕掉。</p>
+          <button type="button" class="ghost-btn" id="emptyBtn" hidden>显示全部便签</button>
+        </div>
+
+        <!-- ── Fridge stock list (tab "存货") ─────────────────────── -->
+        <div class="stock-view" id="stockView" hidden>
+          <div class="stock-add" id="stockAddRow">
+            <input type="text" id="stockInput" maxlength="20" placeholder="添一样存货，比如「纳豆」「鸡蛋」「牛乳」" aria-label="新存货名称" autocomplete="off" spellcheck="false">
+            <button type="button" class="stock-add-btn" id="stockAddBtn" title="放进冰箱存货单（Enter）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>放进冰箱</span>
+            </button>
+          </div>
+          <div class="stock-add-expiry" id="stockExpiryRow">
+            <label class="stock-expiry-label" for="stockExpiry">賞味期限</label>
+            <input type="date" id="stockExpiry" class="stock-expiry-date" min="2000-01-01" max="2099-12-31" aria-label="賞味期限（可选）" title="选一个到期日（可不填）。快到期的前一两天会语音提醒你赶快吃掉；同一种东西不同到期日请分别录入">
+            <button type="button" class="stock-expiry-clear" id="stockExpiryClear" hidden title="清除日期" aria-label="清除日期">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+            <span class="stock-expiry-hint" id="stockExpiryHint">可选，快到期会提醒</span>
+          </div>
+          <div class="stock-list" id="stockList"></div>
+          <div class="stock-empty" id="stockEmpty" hidden>
+            <svg class="stock-empty-art" viewBox="0 0 120 84" aria-hidden="true">
+              <rect x="24" y="12" width="72" height="62" rx="10" fill="var(--empty-paper)" stroke="currentColor" stroke-width="2"/>
+              <path d="M24 38h72" stroke="currentColor" stroke-width="2"/>
+              <path d="M32 26v4M32 46v10" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".5"/>
+              <circle cx="66" cy="24" r="5" fill="var(--accent)" opacity=".85"/>
+              <circle cx="80" cy="24" r="5" fill="var(--accent-2)" opacity=".8"/>
+              <rect x="54" y="48" width="12" height="16" rx="3" fill="var(--accent-2)" opacity=".55"/>
+              <rect x="72" y="52" width="12" height="12" rx="3" fill="var(--accent)" opacity=".55"/>
+            </svg>
+            <p class="empty-title">冰箱存货单空空的</p>
+            <p class="empty-sub">在上面写「纳豆」「鸡蛋」… 点「放进冰箱」记一笔，吃掉点 −，买回点 +。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ── Bottom info dock: date · clock (big) · weather · humidity ── -->
+    <footer class="status-dock" id="statusDock" aria-label="日期、时钟、天气和湿度">
+      <span class="dock-item dock-date" id="dockDate" title="今天">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3.2v3.6M16 3.2v3.6"/></svg>
+        <span id="dockDateText">12月23日 周三</span>
+      </span>
+      <span class="dock-clock" id="dockClock" title="现在时间" aria-live="off">--:--</span>
+      <span class="dock-item dock-weather" id="dockWeather" title="当地天气">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5a4.1 4.1 0 0 1 .4-8.2 5.3 5.3 0 0 1 10 1.4 3.7 3.7 0 0 1-.7 7.3z"/></svg>
+        <span id="dockWeatherText">天气 --</span>
+      </span>
+      <span class="dock-item dock-humidity" id="dockHumidity" title="相对湿度">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5s6 6.2 6 10.3a6 6 0 0 1-12 0C6 9.7 12 3.5 12 3.5z"/></svg>
+        <span id="dockHumidityText">湿度 --%</span>
+      </span>
+    </footer>
+
+    <!-- ── Resize grip ───────────────────────────────────────────── -->
+    <div class="resize-grip" id="resizeGrip" title="按住拖动，调整便签大小">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 5.5l-8 8M13.5 9.5l-4 4"/></svg>
+    </div>
+
+    <!-- ── Settings sheet ────────────────────────────────────────── -->
+    <div class="sheet-backdrop" id="settingsBackdrop" hidden></div>
+    <aside class="settings-panel" id="settingsPanel" hidden aria-label="设置">
+      <div class="settings-head">
+        <div class="settings-heading">
+          <span class="settings-jp">せってい</span>
+          <h2>设置</h2>
+        </div>
+        <button type="button" class="icon-btn plain" id="btnSettingsClose" title="关闭设置" aria-label="关闭设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="settings-body">
+        <section class="setting-group">
+          <div class="setting-label"><span>皮肤</span><small>四种冰箱贴纸色调</small></div>
+          <div class="skin-grid" id="skinGrid">
+            <button type="button" class="skin-option" data-skin="cream" title="奶油白"><span class="skin-preview skin-cream"><i></i></span><span>奶油</span></button>
+            <button type="button" class="skin-option" data-skin="sakura" title="樱花粉"><span class="skin-preview skin-sakura"><i></i></span><span>樱花</span></button>
+            <button type="button" class="skin-option" data-skin="mint" title="薄荷绿"><span class="skin-preview skin-mint"><i></i></span><span>薄荷</span></button>
+            <button type="button" class="skin-option" data-skin="night" title="夜墨（深色，适合夜景壁纸）"><span class="skin-preview skin-night"><i></i></span><span>夜墨</span></button>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label">
+            <span>整体透明度</span>
+            <span class="setting-value" id="transparencyValue">42%</span>
+          </div>
+          <input type="range" class="range" id="transparencyRange" min="0" max="100" step="1" value="42" aria-label="整体透明度">
+          <div class="range-ends"><span>0% 清晰</span><span>100% 隐隐约约（像水印）</span></div>
+          <div class="opacity-preview" aria-hidden="true">
+            <span class="opacity-preview-chip"><i></i><b>便签</b></span>
+            <span class="opacity-preview-note">今日待办 · 这就是贴在桌面上的效果</span>
+          </div>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label"><span>普通便签字色</span><small>今日红字、昨日橙字保持自动提醒</small></div>
+          <div class="ink-row" id="baseColorRow"></div>
+          <div class="setting-hint">单条便签还可以用卡片上的调色按钮单独改色。</div>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label"><span>按钮颜色</span><small>「自动 / 今日 / 昨日 / 贴上」这些字和按钮</small></div>
+          <div class="ink-row" id="accentColorRow"></div>
+          <div class="setting-hint">觉得刺眼可以换个柔和的色调；选「默认」则跟随当前皮肤。</div>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label"><span>语音输入</span><small>离线识别，录音不会上传</small></div>
+          <div class="segmented" id="voiceLangGroup" role="group" aria-label="语音识别语言">
+            <button type="button" data-lang="auto">自动</button>
+            <button type="button" data-lang="zh">中文</button>
+            <button type="button" data-lang="ja">日本語</button>
+            <button type="button" data-lang="en">EN</button>
+          </div>
+          <div class="voice-engine" id="voiceEngine"><i></i><span>正在检查离线语音引擎…</span></div>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label"><span>早安播报</span><small>每天 4:00–11:59 第一次打开时</small></div>
+          <label class="switch-row">
+            <span class="switch-copy"><strong>打开电脑时播报日期、今日待办和快没的存货</strong><small>先报今天是几月几日星期几，再念今天要办的事，最后是只剩 1 个 / 没了的存货；昨天没做完的也会提一句</small></span>
+            <input type="checkbox" class="switch-input" id="toggleMorningBrief">
+            <span class="switch-ui" aria-hidden="true"></span>
+          </label>
+          <label class="switch-row">
+            <span class="switch-copy"><strong>播报当地天气</strong><small>联网获取所在地的天气、气温和降水概率，放在播报最后；断网或获取失败时自动跳过</small></span>
+            <input type="checkbox" class="switch-input" id="toggleWeatherBrief">
+            <span class="switch-ui" aria-hidden="true"></span>
+          </label>
+          <button type="button" class="text-btn" id="btnBriefNow">现在播报一遍</button>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label"><span>冰箱存货语音提醒</span><small>默认日语软萌童声，断网自动改用电脑语音</small></div>
+          <label class="switch-row">
+            <span class="switch-copy"><strong>快没了 / 没了时语音提醒</strong><small>点 − 吃到只剩 1 个或 0 个时，用当前语言和声音念出来（如「鸡蛋、残り1個だよ」）</small></span>
+            <input type="checkbox" class="switch-input" id="toggleStockVoice">
+            <span class="switch-ui" aria-hidden="true"></span>
+          </label>
+          <div class="setting-sub-label">食物提醒语言 <small>食物大多是日语，默认用日语；回国可切回中文</small></div>
+          <div class="segmented" id="stockVoiceLangGroup" role="group" aria-label="食物提醒语言">
+            <button type="button" data-stock-lang="ja">日本語</button>
+            <button type="button" data-stock-lang="zh">中文</button>
+            <button type="button" data-stock-lang="auto">自动</button>
+          </div>
+          <div class="setting-sub-label">提醒声音 <small>点一下就会试听</small></div>
+          <div class="voice-grid" id="ttsVoiceGroup" role="group" aria-label="提醒声音">
+            <button type="button" class="voice-option is-featured" data-voice="cute" title="日语用七海的声音调高音调、加快一点语速，像可爱的小朋友在提醒你；中文用晓伊"><strong>软萌童声</strong><small>日语小孩可爱音 · 推荐</small></button>
+            <button type="button" class="voice-option" data-voice="xiaoxiao" title="温柔自然的女声：中文用晓晓，日语用七海"><strong>晓晓</strong><small>温柔女声</small></button>
+            <button type="button" class="voice-option" data-voice="xiaoyi" title="活泼清甜的少女声：中文用晓伊，日语用七海"><strong>晓伊</strong><small>清甜少女</small></button>
+            <button type="button" class="voice-option" data-voice="nanami" title="日语用七海原本的温柔女声，中文用晓晓"><strong>七海</strong><small>日语温柔女声</small></button>
+            <button type="button" class="voice-option" data-voice="system" title="Windows 自带的电脑语音，完全离线，但听起来比较机械"><strong>电脑语音</strong><small>离线 · 稍机械</small></button>
+          </div>
+          <div class="setting-hint">「软萌童声」把七海的声音调得更俏皮可爱，适合日语食物提醒；晓晓 / 晓伊读中文，七海是日语温柔女声。第一次要听的那句会联网合成（约 1–2 秒）并自动记住，以后断网也能重播；连不上网会自动改用电脑自带语音，不会漏掉提醒。</div>
+          <div class="voice-engine" id="ttsEngine"><i></i><span>正在检查电脑语音…</span></div>
+        </section>
+
+        <section class="setting-group">
+          <div class="setting-label"><span>窗口行为</span></div>
+          <div class="setting-sub-label">左上角副标题 <small>点左上角那几个字也能直接改</small></div>
+          <div class="brand-sub-edit">
+            <input type="text" id="brandSubInput" class="text-field" maxlength="10" placeholder="冰箱便签" aria-label="左上角副标题" autocomplete="off" spellcheck="false">
+            <button type="button" class="text-btn" id="brandSubReset" title="恢复成「冰箱便签」">恢复默认</button>
+          </div>
+          <label class="switch-row">
+            <span class="switch-copy"><strong>总在最前</strong><small>关闭时贴在桌面，其他窗口会盖住它；点一下托盘图标就能回来继续写</small></span>
+            <input type="checkbox" class="switch-input" id="toggleFront">
+            <span class="switch-ui" aria-hidden="true"></span>
+          </label>
+          <label class="switch-row">
+            <span class="switch-copy"><strong>开机自动启动</strong><small>登录 Windows 后自动把便签贴回桌面</small></span>
+            <input type="checkbox" class="switch-input" id="toggleAutostart">
+            <span class="switch-ui" aria-hidden="true"></span>
+          </label>
+          <button type="button" class="text-btn" id="btnResetPos">把便签移回屏幕右侧</button>
+        </section>
+
+        <div class="settings-foot">
+          <button type="button" class="danger-link" id="btnQuit">退出 HibiMemo</button>
+          <span class="version">HibiMemo 1.0.0 · 便签只保存在这台电脑</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ── Per-note color popover ────────────────────────────────── -->
+    <div class="color-popover" id="colorPopover" hidden role="dialog" aria-label="这条便签的字体颜色">
+      <div class="color-popover-head">
+        <span class="color-popover-title" id="colorPopoverTitle">这张便签的字色</span>
+        <span class="color-popover-value" id="noteColorValue">自动</span>
+      </div>
+      <div class="ink-row note-color-row" id="noteColorRow"></div>
+      <div class="color-popover-foot">
+        <button type="button" class="auto-color-btn" id="noteColorAuto">恢复自动配色</button>
+        <span class="color-popover-tip">自动：今日红 / 昨日橙</span>
+      </div>
+    </div>
+
+    <!-- ── Toast ─────────────────────────────────────────────────── -->
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+      <span class="toast-icon" id="toastIcon"></span>
+      <span class="toast-msg" id="toastMsg"></span>
+      <button type="button" class="toast-action" id="toastAction" hidden></button>
+    </div>
+  </div>
+
+  <script src="holidays.js"></script>
+  <script src="dates.js"></script>
+  <script src="vendor/lunar.js"></script>
+  <script src="chinese-calendar.js"></script>
+  <script src="calendar.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
