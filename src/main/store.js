@@ -15,6 +15,7 @@ const DEFAULT_BRAND_SUB = '冰箱便签';
 const BRAND_SUB_MAX = 10;
 const REPEAT_RULES = ['daily', 'weekly', 'monthly', 'monthly-last', 'yearly'];
 const DONE_ON_LIMIT = 80;
+const SHOPPING_AUTO_MAX = 3; // stock count <= 3 is automatically added to the shopping list
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -129,6 +130,9 @@ class Store {
     if (!this.data.seeded) {
       this._seed();
     }
+    // Upgrade older data files (and freshly seeded ones) so stock <= 3 is listed.
+    // Idempotent: hidden auto entries stay hidden on restart.
+    if (this._syncAutoShopping()) this._save();
     this._lastWrittenHash = this.getDiskHash();
   }
 
@@ -139,6 +143,8 @@ class Store {
       lastBriefDate: '',
       notes: [],
       inventory: [],
+      shoppingList: [],
+      aiTasks: [],
       settings: Object.assign({}, DEFAULT_SETTINGS),
       tombstones: [],
     };
@@ -199,6 +205,30 @@ class Store {
     } else {
       base.inventory = [];
     }
+    if (Array.isArray(parsed.shoppingList)) {
+      const seenShop = new Set();
+      base.shoppingList = parsed.shoppingList
+        .map((it) => this._sanitizeLoadedShopping(it))
+        .filter((it) => {
+          if (!it || seenShop.has(it.id)) return false;
+          seenShop.add(it.id);
+          return true;
+        });
+    } else {
+      base.shoppingList = [];
+    }
+    if (Array.isArray(parsed.aiTasks)) {
+      const seenAi = new Set();
+      base.aiTasks = parsed.aiTasks
+        .map((it) => this._sanitizeLoadedAiTask(it))
+        .filter((it) => {
+          if (!it || seenAi.has(it.id)) return false;
+          seenAi.add(it.id);
+          return true;
+        });
+    } else {
+      base.aiTasks = [];
+    }
     base.tombstones = cloud.cleanTombstones(parsed.tombstones);
     return base;
   }
@@ -238,6 +268,39 @@ class Store {
       name,
       count: clampStockCount(it.count),
       expiry: cleanExpiry(it.expiry),
+      createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
+      updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
+      rev: Number.isFinite(Number(it.rev)) ? Math.max(0, Math.round(Number(it.rev))) : 0,
+    };
+  }
+
+  _sanitizeLoadedShopping(it) {
+    if (!it || typeof it !== 'object') return null;
+    const name = cleanStockName(it.name);
+    if (!name) return null;
+    const created = Date.parse(it.createdAt);
+    const updated = Date.parse(it.updatedAt);
+    return {
+      id: typeof it.id === 'string' && it.id ? it.id : crypto.randomUUID(),
+      name,
+      source: it.source === 'auto' ? 'auto' : 'manual',
+      stockId: typeof it.stockId === 'string' && it.stockId ? it.stockId : null,
+      hidden: Boolean(it.hidden),
+      createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
+      updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
+      rev: Number.isFinite(Number(it.rev)) ? Math.max(0, Math.round(Number(it.rev))) : 0,
+    };
+  }
+
+  _sanitizeLoadedAiTask(it) {
+    if (!it || typeof it !== 'object') return null;
+    const text = cleanText(it.text);
+    if (!text) return null;
+    const created = Date.parse(it.createdAt);
+    const updated = Date.parse(it.updatedAt);
+    return {
+      id: typeof it.id === 'string' && it.id ? it.id : crypto.randomUUID(),
+      text: text.slice(0, 200),
       createdAt: new Date(Number.isFinite(created) ? created : Date.now()).toISOString(),
       updatedAt: new Date(Number.isFinite(updated) ? updated : Date.now()).toISOString(),
       rev: Number.isFinite(Number(it.rev)) ? Math.max(0, Math.round(Number(it.rev))) : 0,
@@ -372,8 +435,9 @@ class Store {
     return max;
   }
 
-  _touch(item) {
-    const rev = this._bump();
+  _touch(item, revOverride) {
+    const rev = Number.isFinite(revOverride) ? revOverride : this._bump();
+    this.data.rev = Math.max(Number(this.data.rev) || 0, rev);
     item.updatedAt = new Date().toISOString();
     item.rev = rev;
     return rev;
@@ -501,6 +565,8 @@ class Store {
     return JSON.parse(JSON.stringify({
       notes: this.data.notes,
       inventory: this.data.inventory,
+      shoppingList: this.data.shoppingList || [],
+      aiTasks: this.data.aiTasks || [],
       settings: this.data.settings,
       lastBriefDate: this.data.lastBriefDate || '',
     }));
@@ -679,11 +745,13 @@ class Store {
     if (existing) {
       if (existing.count < 999) existing.count += 1;
       this._touch(existing);
+      this._syncAutoShopping();
       this._save();
       return { ok: true, item: JSON.parse(JSON.stringify(existing)), existed: true };
     }
     const item = { id: crypto.randomUUID(), name, count: 1, expiry, createdAt: now, updatedAt: now, rev: this._bump() };
     this.data.inventory.push(item);
+    this._syncAutoShopping();
     this._save();
     return { ok: true, item: JSON.parse(JSON.stringify(item)), existed: false };
   }
@@ -706,11 +774,13 @@ class Store {
       const index = this.data.inventory.indexOf(item);
       this.data.inventory.splice(index, 1);
       cloud.addTombstone(this.data, 'stock', id, this._bump());
+      this._syncAutoShopping();
       this._save();
       return { item: JSON.parse(JSON.stringify(twin)), changed: true, merged: true, removedId: id, index };
     }
     item.name = name;
     this._touch(item);
+    this._syncAutoShopping();
     this._save();
     return { item: JSON.parse(JSON.stringify(item)), changed: true };
   }
@@ -724,6 +794,7 @@ class Store {
     }
     item.expiry = next;
     this._touch(item);
+    this._syncAutoShopping();
     this._save();
     return { item: JSON.parse(JSON.stringify(item)), changed: true };
   }
@@ -738,6 +809,7 @@ class Store {
     if (changed) {
       item.count = next;
       this._touch(item);
+      this._syncAutoShopping();
       this._save();
     }
     return { item: JSON.parse(JSON.stringify(item)), changed, delta: step };
@@ -748,6 +820,7 @@ class Store {
     if (idx < 0) return null;
     const [item] = this.data.inventory.splice(idx, 1);
     cloud.addTombstone(this.data, 'stock', id, this._bump());
+    this._syncAutoShopping();
     this._save();
     return { item: JSON.parse(JSON.stringify(item)), index: idx };
   }
@@ -763,8 +836,136 @@ class Store {
     if (Array.isArray(this.data.tombstones)) {
       this.data.tombstones = this.data.tombstones.filter((t) => !(t.kind === 'stock' && t.id === clean.id));
     }
+    this._syncAutoShopping();
     this._save();
     return JSON.parse(JSON.stringify(clean));
+  }
+
+  // ── shopping list ─────────────────────────────────────────────
+  // Stock items at SHOPPING_AUTO_MAX or below appear here automatically.
+  // Removing an auto entry hides it (with a newer rev so both computers agree)
+  // until that stock item is restocked above the threshold and later drops again.
+  _syncAutoShopping() {
+    const list = Array.isArray(this.data.shoppingList) ? this.data.shoppingList : [];
+    const inv = Array.isArray(this.data.inventory) ? this.data.inventory : [];
+    const byId = new Map(inv.map((it) => [it.id, it]));
+    let rev = null;
+    let changed = false;
+    const stamp = () => {
+      if (rev === null) rev = this._bump();
+      this.data.rev = rev;
+      changed = true;
+      return rev++;
+    };
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (!e || e.source !== 'auto') continue;
+      const it = e.stockId ? byId.get(e.stockId) : inv.find((x) => x.name === e.name);
+      if (!it || it.count > SHOPPING_AUTO_MAX) {
+        list.splice(i, 1);
+        cloud.addTombstone(this.data, 'shopping', e.id, stamp());
+      } else if (e.name !== it.name) {
+        e.name = it.name;
+        e.updatedAt = new Date().toISOString();
+        e.rev = stamp();
+      }
+    }
+    for (const it of inv) {
+      if (it.count > SHOPPING_AUTO_MAX) continue;
+      const existing = list.find((e) => e && e.source === 'auto' &&
+        (e.stockId ? e.stockId === it.id : e.name === it.name));
+      if (!existing) {
+        const now = new Date().toISOString();
+        list.push({
+          id: crypto.randomUUID(),
+          name: it.name,
+          source: 'auto',
+          stockId: it.id,
+          hidden: false,
+          createdAt: now,
+          updatedAt: now,
+          rev: stamp(),
+        });
+      }
+    }
+    if (changed) this.data.shoppingList = list;
+    return changed;
+  }
+
+  addShopping(input) {
+    const name = cleanStockName(input && input.name);
+    if (!name) return { ok: false, error: '先写要买的东西，比如「豆腐」' };
+    const list = Array.isArray(this.data.shoppingList) ? this.data.shoppingList : [];
+    const dup = list.find((e) => e && !e.hidden && e.name.toLowerCase() === name.toLowerCase());
+    if (dup) return { ok: true, item: JSON.parse(JSON.stringify(dup)), existed: true };
+    const now = new Date().toISOString();
+    const item = {
+      id: crypto.randomUUID(),
+      name,
+      source: 'manual',
+      stockId: null,
+      hidden: false,
+      createdAt: now,
+      updatedAt: now,
+      rev: this._bump(),
+    };
+    list.push(item);
+    this.data.shoppingList = list;
+    this._save();
+    return { ok: true, item: JSON.parse(JSON.stringify(item)), existed: false };
+  }
+
+  removeShopping(id) {
+    const list = Array.isArray(this.data.shoppingList) ? this.data.shoppingList : [];
+    const idx = list.findIndex((e) => e && e.id === id);
+    if (idx < 0) return null;
+    const entry = list[idx];
+    const rev = this._bump();
+    if (entry.source === 'auto') {
+      entry.hidden = true;
+      this._touch(entry, rev);
+      this._save();
+      return { item: JSON.parse(JSON.stringify(entry)), hidden: true };
+    }
+    list.splice(idx, 1);
+    cloud.addTombstone(this.data, 'shopping', id, rev);
+    this._save();
+    return { item: JSON.parse(JSON.stringify(entry)), hidden: false, index: idx };
+  }
+
+  getShoppingText() {
+    const items = (this.data.shoppingList || []).filter((e) => e && !e.hidden);
+    if (!items.length) return '';
+    const lines = items.map((e, i) => (i + 1) + '. ' + e.name + (e.source === 'auto' ? '（存货≤3）' : ''));
+    return 'HibiMemo 购物清单（' + dateKey(new Date()) + '）\n' + lines.join('\n');
+  }
+
+  // ── AI idea / task backlog ────────────────────────────────────
+  addAiTask(input) {
+    const text = cleanText(input && input.text).slice(0, 200);
+    if (!text) return { ok: false, error: '先写下想让 AI 做的事吧' };
+    const now = new Date().toISOString();
+    const item = {
+      id: crypto.randomUUID(),
+      text,
+      createdAt: now,
+      updatedAt: now,
+      rev: this._bump(),
+    };
+    if (!Array.isArray(this.data.aiTasks)) this.data.aiTasks = [];
+    this.data.aiTasks.unshift(item); // newest idea first
+    this._save();
+    return { ok: true, item: JSON.parse(JSON.stringify(item)) };
+  }
+
+  removeAiTask(id) {
+    const list = Array.isArray(this.data.aiTasks) ? this.data.aiTasks : [];
+    const idx = list.findIndex((it) => it && it.id === id);
+    if (idx < 0) return null;
+    const [item] = list.splice(idx, 1);
+    cloud.addTombstone(this.data, 'aiTask', id, this._bump());
+    this._save();
+    return { item: JSON.parse(JSON.stringify(item)), index: idx };
   }
 
   setBounds(bounds) {
@@ -789,5 +990,6 @@ module.exports = {
   STOCK_VOICE_LANGS,
   TTS_VOICES,
   REPEAT_RULES,
+  SHOPPING_AUTO_MAX,
   DEFAULT_SETTINGS,
 };

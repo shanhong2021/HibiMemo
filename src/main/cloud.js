@@ -109,7 +109,7 @@ function cleanTombstones(list) {
   const byId = new Map();
   for (const t of list) {
     if (!t || typeof t.id !== 'string' || !t.id) continue;
-    const kind = ['stock', 'done'].includes(t.kind) ? t.kind : 'note';
+    const kind = ['stock', 'done', 'shopping', 'aiTask'].includes(t.kind) ? t.kind : 'note';
     const deletedAt = Date.parse(t.deletedAt);
     if (!Number.isFinite(deletedAt) || deletedAt < cutoff) continue;
     const key = kind + ':' + t.id;
@@ -143,7 +143,7 @@ function isNewerThanTombstone(item, ts, tRev) {
 function maxRev(data) {
   if (!data || typeof data !== 'object') return 0;
   let max = Number(data.rev) || 0;
-  for (const list of [data.notes, data.inventory]) {
+  for (const list of [data.notes, data.inventory, data.shoppingList, data.aiTasks]) {
     for (const item of Array.isArray(list) ? list : []) {
       max = Math.max(max, Number(item && item.rev) || 0);
     }
@@ -224,11 +224,13 @@ function mergeData(local, remote) {
   const tombstones = cleanTombstones((a.tombstones || []).concat(b.tombstones || []));
   const notes = mergeById(a.notes, b.notes, tombstones, 'note');
   const inventory = mergeById(a.inventory, b.inventory, tombstones, 'stock');
+  const shoppingList = mergeById(a.shoppingList, b.shoppingList, tombstones, 'shopping');
+  const aiTasks = mergeById(a.aiTasks, b.aiTasks, tombstones, 'aiTask');
   // A restore (newer revision) supersedes an older delete tombstone; drop it so
   // it cannot reappear on a later merge.
   const effectiveTombstones = tombstones.filter((t) => {
     if (t.kind === 'done') return true;
-    const list = t.kind === 'note' ? notes : inventory;
+    const list = t.kind === 'note' ? notes : t.kind === 'shopping' ? shoppingList : t.kind === 'aiTask' ? aiTasks : inventory;
     const item = list.find((x) => x.id === t.id);
     if (!item) return true;
     const ts = typeof t.deletedAt === 'number' ? t.deletedAt : (Date.parse(t.deletedAt) || 0);
@@ -252,8 +254,8 @@ function mergeData(local, remote) {
       return !t || isNewerThanTombstone(n, t.ts, t.rev);
     });
   }
-  const aTime = Math.max(newestTimestamp(a.notes), newestTimestamp(a.inventory));
-  const bTime = Math.max(newestTimestamp(b.notes), newestTimestamp(b.inventory));
+  const aTime = Math.max(newestTimestamp(a.notes), newestTimestamp(a.inventory), newestTimestamp(a.shoppingList), newestTimestamp(a.aiTasks));
+  const bTime = Math.max(newestTimestamp(b.notes), newestTimestamp(b.inventory), newestTimestamp(b.shoppingList), newestTimestamp(b.aiTasks));
   // Settings have their own timestamp: changing the skin must not depend on
   // whether a note happened to be edited more recently on one machine.
   const sa = Date.parse(a.settingsUpdatedAt) || aTime;
@@ -264,11 +266,13 @@ function mergeData(local, remote) {
     : String(b.lastBriefDate || '');
   const merged = {
     version: 1,
-    seeded: Boolean(a.seeded) || Boolean(b.seeded) || notes.length > 0 || inventory.length > 0,
+    seeded: Boolean(a.seeded) || Boolean(b.seeded) || notes.length > 0 || inventory.length > 0 || shoppingList.length > 0 || aiTasks.length > 0,
     lastBriefDate,
     settingsUpdatedAt: new Date(Math.max(sa, sb) || Date.now()).toISOString(),
     notes,
     inventory,
+    shoppingList,
+    aiTasks,
     settings,
     tombstones: effectiveTombstones,
   };

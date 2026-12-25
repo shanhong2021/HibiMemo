@@ -157,6 +157,14 @@
               <span class="notes-jp">冷蔵庫</span><span class="notes-cn">存货</span>
               <span class="count-pill" id="stockCount">0 件</span>
             </button>
+            <button type="button" class="notes-tab" id="tabShopping" role="tab" aria-selected="false" title="购物清单：存货剩 3 个以下自动加入，也可以手动添加和删除，一键发到手机">
+              <span class="notes-jp">買い物</span><span class="notes-cn">购物</span>
+              <span class="count-pill" id="shoppingCount">0 项</span>
+            </button>
+            <button type="button" class="notes-tab" id="tabAi" role="tab" aria-selected="false" title="AI任务：想到什么让 AI 做的点子，随时记下来，不怕忘">
+              <span class="notes-jp">AI</span><span class="notes-cn">AI任务</span>
+              <span class="count-pill" id="aiCount">0 条</span>
+            </button>
           </div>
           <div class="notes-legend" id="notesLegend" title="自动配色：当日任务红字粗体，前一天的任务橙色提醒">
             <span class="legend-item legend-today"><i></i>今日红字</span>
@@ -166,6 +174,14 @@
             <span class="legend-item legend-stock-minus">− 吃掉</span>
             <span class="legend-item legend-stock-plus">+ 补货</span>
             <span class="legend-item legend-stock-expiry">期限会提醒</span>
+          </div>
+          <div class="notes-legend stock-legend" id="shoppingLegend" hidden title="冰箱存货剩 3 个及以下会自动加入这里，补货后自动移除；也可以手动添加或删除">
+            <span class="legend-item legend-shopping-auto">≤3 自动加入</span>
+            <span class="legend-item legend-shopping-manual">手动添加</span>
+          </div>
+          <div class="notes-legend stock-legend" id="aiLegend" hidden title="想到让 AI 做什么就随手记在这里，做完点 × 删掉；两台电脑自动同步">
+            <span class="legend-item legend-shopping-auto">想到就记</span>
+            <span class="legend-item legend-shopping-manual">不会忘</span>
           </div>
           <button type="button" class="filter-chip" id="filterChip" hidden title="清除日期筛选，显示全部便签">
             <span id="filterText"></span>
@@ -217,6 +233,60 @@
             </svg>
             <p class="empty-title">冰箱存货单空空的</p>
             <p class="empty-sub">在上面写「纳豆」「鸡蛋」… 点「放进冰箱」记一笔，吃掉点 −，买回点 +。</p>
+          </div>
+        </div>
+
+        <!-- ── Shopping list (tab "购物") ─────────────────────────── -->
+        <div class="shopping-view" id="shoppingView" hidden>
+          <div class="stock-add" id="shoppingAddRow">
+            <input type="text" id="shoppingInput" maxlength="20" placeholder="添一样要买的东西，比如「豆腐」「洗衣液」" aria-label="新购物项" autocomplete="off" spellcheck="false">
+            <button type="button" class="stock-add-btn" id="shoppingAddBtn" title="手动加入购物清单（Enter）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>加入清单</span>
+            </button>
+          </div>
+          <div class="shopping-bar">
+            <button type="button" class="send-phone-btn" id="btnSendShopping" title="把购物清单发到手机邮箱（需先在设置里配置一次邮箱）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.6" width="12" height="18.8" rx="2.6"/><path d="M10 18.4h4"/><path d="M9.5 7.5h5M9.5 10.2h5M9.5 12.9h3"/></svg>
+              <span>发到手机</span>
+            </button>
+            <span class="shopping-bar-hint" id="shoppingBarHint">存货 ≤3 自动加入，补货后自动移除</span>
+          </div>
+          <div class="shopping-list" id="shoppingList"></div>
+          <div class="stock-empty" id="shoppingEmpty" hidden>
+            <svg class="stock-empty-art" viewBox="0 0 120 84" aria-hidden="true">
+              <path d="M24 30h72l-6 40H30z" fill="var(--empty-paper)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M42 30V22a18 18 0 0 1 36 0v8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="48" cy="46" r="5" fill="var(--accent)" opacity=".8"/>
+              <circle cx="72" cy="46" r="5" fill="var(--accent-2)" opacity=".8"/>
+              <path d="M46 60h28" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".45"/>
+            </svg>
+            <p class="empty-title">购物清单空空的</p>
+            <p class="empty-sub">冰箱存货剩 3 个及以下会自动列在这里，也可以在上面手动添。</p>
+          </div>
+        </div>
+
+        <!-- ── AI task / idea backlog (tab "AI任务") ─────────────── -->
+        <div class="ai-view" id="aiView" hidden>
+          <div class="stock-add" id="aiAddRow">
+            <input type="text" id="aiInput" maxlength="200" placeholder="想到让 AI 做什么？随手记下来，比如「整理旅行清单」" aria-label="新的 AI 任务点子" autocomplete="off" spellcheck="false">
+            <button type="button" class="stock-add-btn" id="aiAddBtn" title="记下这个点子（Enter）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>记下来</span>
+            </button>
+          </div>
+          <div class="shopping-bar">
+            <span class="shopping-bar-hint">灵光一闪就添一条，做完点 × 划掉 · 两台电脑自动同步</span>
+          </div>
+          <div class="ai-list" id="aiList"></div>
+          <div class="stock-empty" id="aiEmpty" hidden>
+            <svg class="stock-empty-art" viewBox="0 0 120 84" aria-hidden="true">
+              <rect x="30" y="18" width="60" height="50" rx="9" fill="var(--empty-paper)" stroke="currentColor" stroke-width="2"/>
+              <path d="M42 34h36M42 45h28M42 56h20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" opacity=".45"/>
+              <path d="M92 14l2.2 4.6 5 0.8-3.6 3.5 0.9 5-4.5-2.4-4.5 2.4 0.9-5-3.6-3.5 5-0.8z" fill="var(--accent)"/>
+            </svg>
+            <p class="empty-title">AI 任务本还是空的</p>
+            <p class="empty-sub">想到什么好点子想让 AI 帮忙做，就在上面写一句，别再忘了。</p>
           </div>
         </div>
       </section>
@@ -354,6 +424,25 @@
           <div class="setting-hint" id="syncHint">开启后，只有便签数据文件（几 KB）放进 OneDrive\HibiMemo，两台电脑登录同一个微软账号便会自动同步；缓存、语音和窗口位置仍留在各自电脑。两台都打开时，另一台改了内容会自动刷新，不用重启。</div>
         </section>
 
+        <section class="setting-group" id="mailSettingGroup">
+          <div class="setting-label"><span>购物清单发到手机</span><small>填一次邮箱和授权码，点「发到手机」就能把清单寄到手机</small></div>
+          <div class="mail-fields">
+            <label class="mail-field"><span>发件邮箱</span><input type="email" id="mailFrom" class="text-field" placeholder="例如 123456@qq.com" autocomplete="off" spellcheck="false"></label>
+            <label class="mail-field"><span>邮箱授权码 <small>（不是登录密码）</small></span><input type="password" id="mailPassword" class="text-field" placeholder="QQ / 163 邮箱在网页设置里开启 SMTP 获取" autocomplete="off" spellcheck="false"></label>
+            <label class="mail-field"><span>收件邮箱 <small>（留空则发给发件邮箱）</small></span><input type="email" id="mailTo" class="text-field" placeholder="手机能收邮件的地址，可与发件相同" autocomplete="off" spellcheck="false"></label>
+            <div class="mail-smtp-row">
+              <label class="mail-field"><span>SMTP 服务器 <small id="mailDetectedHint">按邮箱自动识别</small></span><input type="text" id="mailHost" class="text-field" placeholder="自动识别，可留空" autocomplete="off" spellcheck="false"></label>
+              <label class="mail-field mail-port"><span>端口</span><input type="number" id="mailPort" class="text-field" min="1" max="65535" placeholder="465"></label>
+            </div>
+          </div>
+          <div class="mail-actions">
+            <button type="button" class="text-btn" id="btnMailSave">保存邮箱配置</button>
+            <button type="button" class="text-btn" id="btnMailTest">发一封测试邮件</button>
+            <button type="button" class="danger-link" id="btnMailClear">清除</button>
+          </div>
+          <div class="setting-hint" id="mailStatus">授权码只保存在这台电脑的 %APPDATA%\HibiMemo，不进 OneDrive 云同步文件；QQ 邮箱用 smtp.qq.com:465，163 用 smtp.163.com:465，授权码在邮箱网页「设置 → 账户 → 开启 SMTP」里获取。</div>
+        </section>
+
         <section class="setting-group">
           <div class="setting-label"><span>窗口行为</span></div>
           <div class="setting-sub-label">左上角副标题 <small>点左上角那几个字也能直接改</small></div>
@@ -376,7 +465,7 @@
 
         <div class="settings-foot">
           <button type="button" class="danger-link" id="btnQuit">退出 HibiMemo</button>
-          <span class="version" id="versionFoot">HibiMemo 1.0.6 · <span id="storageFoot">便签只保存在这台电脑</span></span>
+          <span class="version" id="versionFoot">HibiMemo 1.0.7 · <span id="storageFoot">便签只保存在这台电脑</span></span>
         </div>
       </div>
     </aside>

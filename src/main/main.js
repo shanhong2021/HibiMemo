@@ -9,6 +9,7 @@ const { transcribeWav, getEngineStatus } = require('./speech');
 const { createDesktopLayer } = require('./desktop-layer');
 const tts = require('./tts');
 const weather = require('./weather');
+const mail = require('./mail');
 
 const DEFAULT_WIDTH = 392;
 const DEFAULT_HEIGHT = 822;
@@ -612,6 +613,41 @@ function registerIpc() {
   ipcMain.handle('stock:restore', (_e, payload) => {
     if (!payload || typeof payload !== 'object') return null;
     return store.restoreStock(payload.item, payload.index);
+  });
+
+  // shopping list & one-tap send to phone
+  ipcMain.handle('shopping:add', (_e, payload) => store.addShopping(payload));
+  ipcMain.handle('shopping:remove', (_e, payload) => {
+    if (!payload || typeof payload.id !== 'string') return null;
+    return store.removeShopping(payload.id);
+  });
+  ipcMain.handle('ai:add', (_e, payload) => store.addAiTask(payload));
+  ipcMain.handle('ai:remove', (_e, payload) => {
+    if (!payload || typeof payload.id !== 'string') return null;
+    return store.removeAiTask(payload.id);
+  });
+  ipcMain.handle('mail:config:get', () => mail.publicConfig(mail.readConfig(app.getPath('userData'))));
+  ipcMain.handle('mail:config:set', (_e, cfg) => mail.writeConfig(app.getPath('userData'), cfg));
+  ipcMain.handle('mail:config:clear', () => mail.clearConfig(app.getPath('userData')));
+  ipcMain.handle('mail:send-shopping', async () => {
+    const cfg = mail.readConfig(app.getPath('userData'));
+    if (!cfg) return { ok: false, error: '还没有配置邮箱，先在设置里填一次发件邮箱和授权码吧' };
+    const body = store.getShoppingText();
+    if (!body) return { ok: false, error: '购物清单是空的，先加几样要买的东西吧' };
+    try {
+      return await mail.sendMail(cfg, 'HibiMemo 购物清单', body);
+    } catch (err) {
+      return { ok: false, error: String(err && err.message || err) };
+    }
+  });
+  ipcMain.handle('mail:test', async () => {
+    const cfg = mail.readConfig(app.getPath('userData'));
+    if (!cfg) return { ok: false, error: '请先保存邮箱和授权码' };
+    try {
+      return await mail.sendMail(cfg, 'HibiMemo 测试邮件', 'HibiMemo 邮件推送已配置成功！\n以后在购物清单点「发到手机」就会收到清单。');
+    } catch (err) {
+      return { ok: false, error: String(err && err.message || err) };
+    }
   });
 
   // spoken reminders: gentle online neural voices, offline Windows voice as fallback

@@ -1,7 +1,7 @@
 {
   "name": "hibi-memo",
   "productName": "HibiMemo",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "贴在 Windows 桌面上的日式冰箱便签 HibiMemo",
   "main": "src/main/main.js",
   "author": "HibiMemo",
@@ -20,7 +20,9 @@
     "test:expiry": "node scripts/e2e-expiry.js",
     "test:repeat": "node scripts/e2e-repeat.js",
     "test:tts": "node scripts/e2e-tts.js",
-    "test:window": "node scripts/e2e-window.js"
+    "test:window": "node scripts/e2e-window.js",
+    "test:shopping": "node scripts/e2e-shopping.js",
+    "test:ai": "node scripts/e2e-ai.js"
   },
   "dependencies": {
     "koffi": "^3.5.1",

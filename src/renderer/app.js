@@ -23,12 +23,23 @@
     pillAuto: $('pillAuto'), datePickWrap: $('datePickWrap'), datePickInput: $('datePickInput'),
     composerRepeat: $('composerRepeat'),
     btnVoice: $('btnVoice'), btnAdd: $('btnAdd'),
-    tabNotes: $('tabNotes'), tabStock: $('tabStock'), notesLegend: $('notesLegend'), stockLegend: $('stockLegend'),
-    notesCount: $('notesCount'), stockCount: $('stockCount'), filterChip: $('filterChip'), filterText: $('filterText'),
+    tabNotes: $('tabNotes'), tabStock: $('tabStock'), tabShopping: $('tabShopping'), tabAi: $('tabAi'),
+    notesLegend: $('notesLegend'), stockLegend: $('stockLegend'), shoppingLegend: $('shoppingLegend'), aiLegend: $('aiLegend'),
+    notesCount: $('notesCount'), stockCount: $('stockCount'), shoppingCount: $('shoppingCount'), aiCount: $('aiCount'),
+    filterChip: $('filterChip'), filterText: $('filterText'),
     notesList: $('notesList'), emptyState: $('emptyState'), emptyTitle: $('emptyTitle'), emptySub: $('emptySub'), emptyBtn: $('emptyBtn'),
     stockView: $('stockView'), stockAddRow: $('stockAddRow'), stockInput: $('stockInput'), stockAddBtn: $('stockAddBtn'),
     stockList: $('stockList'), stockEmpty: $('stockEmpty'),
     stockExpiry: $('stockExpiry'), stockExpiryClear: $('stockExpiryClear'), stockExpiryHint: $('stockExpiryHint'),
+    shoppingView: $('shoppingView'), shoppingAddRow: $('shoppingAddRow'), shoppingInput: $('shoppingInput'),
+    shoppingAddBtn: $('shoppingAddBtn'), shoppingList: $('shoppingList'), shoppingEmpty: $('shoppingEmpty'),
+    btnSendShopping: $('btnSendShopping'), shoppingBarHint: $('shoppingBarHint'),
+    aiView: $('aiView'), aiAddRow: $('aiAddRow'), aiInput: $('aiInput'), aiAddBtn: $('aiAddBtn'),
+    aiList: $('aiList'), aiEmpty: $('aiEmpty'),
+    mailSettingGroup: $('mailSettingGroup'), mailFrom: $('mailFrom'), mailPassword: $('mailPassword'),
+    mailTo: $('mailTo'), mailHost: $('mailHost'), mailPort: $('mailPort'), mailStatus: $('mailStatus'),
+    mailDetectedHint: $('mailDetectedHint'), btnMailSave: $('btnMailSave'), btnMailTest: $('btnMailTest'),
+    btnMailClear: $('btnMailClear'),
     resizeGrip: $('resizeGrip'),
     btnBrief: $('btnBrief'), btnSettings: $('btnSettings'), btnHide: $('btnHide'),
     dockDate: $('dockDate'), dockDateText: $('dockDateText'), dockClock: $('dockClock'),
@@ -106,6 +117,9 @@
   const state = {
     notes: [],
     inventory: [],
+    shoppingList: [],
+    aiTasks: [],
+    mailConfig: { configured: false, hasPassword: false },
     settings: Object.assign({}, DEFAULT_SETTINGS),
     today: D.todayKey(),
     viewYear: new Date().getFullYear(),
@@ -723,7 +737,7 @@
       const d = D.parseKey(key);
       state.viewYear = d.getFullYear();
       state.viewMonth = d.getMonth();
-      if (state.tab === 'stock') {
+      if (state.tab !== 'notes') {
         state.tab = 'notes';
         syncTabUI();
       }
@@ -785,7 +799,7 @@
 
     els.notesCount.textContent = state.filterDate ? visible.length + ' / ' + total + ' 张' : all.length + ' 张';
 
-    const stockTab = state.tab === 'stock';
+    const stockTab = state.tab !== 'notes';
     if (state.filterDate) {
       const d = D.parseKey(state.filterDate);
       els.filterText.textContent = (d.getMonth() + 1) + '/' + d.getDate() + '（' + D.WEEK_JP[d.getDay()] + '）的便签';
@@ -1476,7 +1490,8 @@
 
   function buildStockEl(item, addedId, fx) {
     const status = item.count <= 0 ? 'out' : item.count === 1 ? 'low' : 'ok';
-    const expState = expiryState(item);
+    // Once the food is used up, stop all expiry colouring and flashing until it is restocked.
+    const expState = item.count > 0 ? expiryState(item) : null;
     // On the best-before day itself the whole row turns red and pulses softly.
     const dueToday = expState === 'today' && item.count > 0;
     const row = document.createElement('div');
@@ -1512,7 +1527,9 @@
       remainPart.className = 'stock-expiry-remain';
       remainPart.textContent = expiryRemainText(item);
       expBtn.append(datePart, remainPart);
-      expBtn.title = '賞味期限 ' + cnDateOf(item.expiry) + '（' + expiryRemainText(item) + '）— 点一下改日期，清空则去掉';
+      expBtn.title = item.count <= 0
+        ? '已经吃光啦，赏味期限暂停提醒；补货后会重新提醒（' + cnDateOf(item.expiry) + '）— 点一下改日期，清空则去掉'
+        : '賞味期限 ' + cnDateOf(item.expiry) + '（' + expiryRemainText(item) + '）— 点一下改日期，清空则去掉';
     } else {
       expBtn.textContent = '＋ 賞味期限';
       expBtn.title = '给「' + item.name + '」加上賞味期限，快到期会提醒你赶快吃掉';
@@ -1636,30 +1653,328 @@
     }
   }
 
+  // ───────────────────────── shopping list ─────────────────────────
+  function activeShopping() {
+    return (state.shoppingList || []).filter((it) => it && !it.hidden);
+  }
+
+  function buildShoppingEl(item) {
+    const row = document.createElement('div');
+    row.className = 'shopping-item ' + (item.source === 'auto' ? 'is-auto' : 'is-manual');
+    row.dataset.shoppingId = item.id;
+    row.dataset.name = item.name;
+
+    const info = document.createElement('div');
+    info.className = 'shopping-info';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'shopping-name';
+    nameEl.textContent = item.name;
+    const tag = document.createElement('span');
+    tag.className = 'shopping-tag';
+    tag.textContent = item.source === 'auto' ? '存货≤3 自动' : '手动';
+    info.append(nameEl, tag);
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'shopping-remove';
+    remove.dataset.shoppingAction = 'remove';
+    remove.innerHTML = ICON_X;
+    remove.title = '从购物清单删除「' + item.name + '」';
+    remove.setAttribute('aria-label', '从购物清单删除' + item.name);
+    row.append(info, remove);
+    return row;
+  }
+
+  function renderShopping() {
+    const items = activeShopping();
+    els.shoppingCount.textContent = items.length + ' 项';
+    els.tabShopping.classList.toggle('has-alert', items.length > 0);
+    els.tabShopping.title = items.length
+      ? '购物清单：' + items.map((it) => it.name).join('、')
+      : '购物清单：存货剩 3 个及以下自动加入，也可以手动添加和删除，一键发到手机';
+    els.shoppingList.textContent = '';
+    if (!items.length) {
+      els.shoppingList.hidden = true;
+      els.shoppingEmpty.hidden = false;
+    } else {
+      els.shoppingList.hidden = false;
+      els.shoppingEmpty.hidden = true;
+      const frag = document.createDocumentFragment();
+      items.forEach((it) => frag.appendChild(buildShoppingEl(it)));
+      els.shoppingList.appendChild(frag);
+    }
+    if (els.btnSendShopping) {
+      els.btnSendShopping.disabled = !items.length;
+      els.btnSendShopping.title = state.mailConfig && state.mailConfig.configured
+        ? '把这 ' + items.length + ' 项清单发到手机邮箱'
+        : '先在设置里配置一次邮箱和授权码，就能一键发到手机';
+    }
+  }
+
+  async function handleShoppingAdd() {
+    const name = els.shoppingInput.value.trim();
+    if (!name) { nudgeShoppingAdd(); return; }
+    els.shoppingAddBtn.classList.add('is-busy');
+    let res = null;
+    try { res = await api.addShopping(name); } catch (_) { /* ignore */ }
+    els.shoppingAddBtn.classList.remove('is-busy');
+    if (!res || !res.ok) {
+      showToast((res && res.error) || '没能加进购物清单', 'error');
+      return;
+    }
+    if (res.existed) {
+      showToast('「' + res.item.name + '」已经在购物清单里啦', 'info', { duration: 2200 });
+    } else {
+      showToast('「' + res.item.name + '」加进购物清单啦', 'ok', { duration: 2200 });
+    }
+    els.shoppingInput.value = '';
+    await refreshShoppingFromStore();
+    els.shoppingInput.focus();
+  }
+
+  async function handleShoppingRemove(id) {
+    const item = activeShopping().find((it) => it.id === id);
+    let res = null;
+    try { res = await api.removeShopping(id); } catch (_) { /* ignore */ }
+    if (res) {
+      await refreshShoppingFromStore();
+      showToast('「' + (item ? item.name : '这项') + '」已从购物清单删除', 'info', { duration: 2000 });
+    } else {
+      showToast('删除失败，再试一下', 'error');
+    }
+  }
+
+  async function refreshShoppingFromStore() {
+    try {
+      const st = await api.getState();
+      state.shoppingList = Array.isArray(st && st.shoppingList) ? st.shoppingList : [];
+      renderShopping();
+    } catch (_) { /* ignore */ }
+  }
+
+  function nudgeShoppingAdd() {
+    els.shoppingAddRow.classList.remove('is-shaking');
+    void els.shoppingAddRow.offsetWidth;
+    els.shoppingAddRow.classList.add('is-shaking');
+    setTimeout(() => els.shoppingAddRow.classList.remove('is-shaking'), 460);
+    els.shoppingInput.focus();
+  }
+
+  function syncMailConfigUI() {
+    const cfg = state.mailConfig || { configured: false };
+    if (cfg.configured) {
+      els.mailFrom.value = cfg.from || '';
+      els.mailTo.value = cfg.to || '';
+      els.mailHost.value = cfg.host || '';
+      els.mailPort.value = String(cfg.port || 465);
+      els.mailStatus.textContent = '已配置：' + cfg.from + ' → ' + cfg.to + '（' + cfg.host + ':' + cfg.port + '）。授权码只存在这台电脑，不会同步到另一台。';
+    }
+    if (els.btnSendShopping) {
+      els.btnSendShopping.classList.toggle('is-ready', Boolean(cfg.configured));
+    }
+  }
+
+  async function refreshMailConfig() {
+    try {
+      state.mailConfig = await api.mailConfigGet() || { configured: false };
+    } catch (_) {
+      state.mailConfig = { configured: false };
+    }
+    syncMailConfigUI();
+    renderShopping();
+    return state.mailConfig;
+  }
+
+  function openSettingsAtMail() {
+    openSettings();
+    if (els.mailSettingGroup && els.mailSettingGroup.scrollIntoView) {
+      els.mailSettingGroup.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    setTimeout(() => els.mailFrom.focus(), 350);
+  }
+
+  async function handleMailSave() {
+    const cfg = {
+      from: els.mailFrom.value.trim(),
+      password: els.mailPassword.value,
+      to: els.mailTo.value.trim(),
+      host: els.mailHost.value.trim(),
+      port: els.mailPort.value.trim(),
+    };
+    let res = null;
+    try { res = await api.mailConfigSet(cfg); } catch (_) { /* ignore */ }
+    if (!res || !res.ok) {
+      showToast((res && res.error) || '邮箱配置没保存成功', 'error');
+      return;
+    }
+    els.mailPassword.value = '';
+    state.mailConfig = res.config;
+    syncMailConfigUI();
+    renderShopping();
+    showToast('邮箱已保存，点购物清单的「发到手机」试试吧', 'ok', { duration: 3000 });
+  }
+
+  async function handleMailTest() {
+    if (!state.mailConfig || !state.mailConfig.configured) {
+      showToast('先保存邮箱和授权码', 'error');
+      return;
+    }
+    showToast('正在发测试邮件…', 'info', { duration: 2000 });
+    let res = null;
+    try { res = await api.sendTestMail(); } catch (_) { /* ignore */ }
+    if (res && res.ok) showToast('测试邮件已发出，看看手机邮箱收到没', 'ok', { duration: 3600 });
+    else showToast('发送失败：' + ((res && res.error) || '请检查邮箱和授权码'), 'error', { duration: 5000 });
+  }
+
+  async function handleSendShopping() {
+    const cfg = await refreshMailConfig();
+    if (!cfg || !cfg.configured) {
+      showToast('先在设置里填一次邮箱和授权码，就能一键发到手机', 'info', { duration: 3600 });
+      openSettingsAtMail();
+      return;
+    }
+    if (!activeShopping().length) {
+      showToast('购物清单是空的', 'info');
+      return;
+    }
+    showToast('正在把购物清单发到手机…', 'info', { duration: 2200 });
+    let res = null;
+    try { res = await api.sendShoppingMail(); } catch (_) { /* ignore */ }
+    if (res && res.ok) showToast('购物清单已发到 ' + cfg.to + ' 📱', 'ok', { duration: 3600 });
+    else showToast('发送失败：' + ((res && res.error) || '请检查邮箱配置'), 'error', { duration: 5000 });
+  }
+
+  // ───────────────────────── AI task backlog ─────────────────────────
+  function buildAiEl(item) {
+    const row = document.createElement('div');
+    row.className = 'ai-item';
+    row.dataset.aiId = item.id;
+    const info = document.createElement('div');
+    info.className = 'ai-info';
+    const text = document.createElement('span');
+    text.className = 'ai-text';
+    text.textContent = item.text;
+    const when = document.createElement('span');
+    when.className = 'ai-when';
+    const created = Date.parse(item.createdAt);
+    when.textContent = Number.isFinite(created)
+      ? new Date(created).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }) + ' 记下'
+      : '';
+    info.append(text, when);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'shopping-remove';
+    remove.dataset.aiAction = 'remove';
+    remove.innerHTML = ICON_X;
+    remove.title = '这条点子已经交给 AI 或不需要了，点 × 删掉';
+    remove.setAttribute('aria-label', '删除这条 AI 任务');
+    row.append(info, remove);
+    return row;
+  }
+
+  function renderAi() {
+    const items = Array.isArray(state.aiTasks) ? state.aiTasks : [];
+    els.aiCount.textContent = items.length + ' 条';
+    els.aiList.textContent = '';
+    if (!items.length) {
+      els.aiList.hidden = true;
+      els.aiEmpty.hidden = false;
+    } else {
+      els.aiList.hidden = false;
+      els.aiEmpty.hidden = true;
+      const frag = document.createDocumentFragment();
+      items.forEach((it) => frag.appendChild(buildAiEl(it)));
+      els.aiList.appendChild(frag);
+    }
+  }
+
+  async function handleAiAdd() {
+    const text = els.aiInput.value.trim();
+    if (!text) {
+      els.aiAddRow.classList.remove('is-shaking');
+      void els.aiAddRow.offsetWidth;
+      els.aiAddRow.classList.add('is-shaking');
+      setTimeout(() => els.aiAddRow.classList.remove('is-shaking'), 460);
+      els.aiInput.focus();
+      return;
+    }
+    els.aiAddBtn.classList.add('is-busy');
+    let res = null;
+    try { res = await api.addAiTask(text); } catch (_) { /* ignore */ }
+    els.aiAddBtn.classList.remove('is-busy');
+    if (!res || !res.ok) {
+      showToast((res && res.error) || '没能记下这个点子', 'error');
+      return;
+    }
+    state.aiTasks.unshift(res.item);
+    renderAi();
+    els.aiInput.value = '';
+    showToast('记下啦：「' + res.item.text.slice(0, 18) + (res.item.text.length > 18 ? '…' : '') + '」', 'ok', { duration: 2200 });
+    els.aiInput.focus();
+  }
+
+  async function handleAiRemove(id) {
+    const item = (state.aiTasks || []).find((it) => it.id === id);
+    let res = null;
+    try { res = await api.removeAiTask(id); } catch (_) { /* ignore */ }
+    if (res) {
+      state.aiTasks = state.aiTasks.filter((it) => it.id !== id);
+      renderAi();
+      showToast('已删掉「' + (item ? item.text.slice(0, 16) : '这条') + '」', 'info', { duration: 2000 });
+    } else {
+      showToast('删除失败，再试一下', 'error');
+    }
+  }
+
   function syncTabUI() {
+    const notes = state.tab === 'notes';
     const stock = state.tab === 'stock';
-    els.tabNotes.classList.toggle('is-active', !stock);
+    const shopping = state.tab === 'shopping';
+    const ai = state.tab === 'ai';
+    els.tabNotes.classList.toggle('is-active', notes);
     els.tabStock.classList.toggle('is-active', stock);
-    els.tabNotes.setAttribute('aria-selected', stock ? 'false' : 'true');
+    els.tabShopping.classList.toggle('is-active', shopping);
+    els.tabAi.classList.toggle('is-active', ai);
+    els.tabNotes.setAttribute('aria-selected', notes ? 'true' : 'false');
     els.tabStock.setAttribute('aria-selected', stock ? 'true' : 'false');
+    els.tabShopping.setAttribute('aria-selected', shopping ? 'true' : 'false');
+    els.tabAi.setAttribute('aria-selected', ai ? 'true' : 'false');
+    els.notesList.hidden = !notes;
     els.stockView.hidden = !stock;
-    els.notesList.hidden = stock;
+    els.shoppingView.hidden = !shopping;
+    els.aiView.hidden = !ai;
+    els.notesLegend.hidden = !notes || Boolean(state.filterDate);
     els.stockLegend.hidden = !stock;
-    if (stock) {
+    els.shoppingLegend.hidden = !shopping;
+    els.aiLegend.hidden = !ai;
+    if (!notes) {
       els.emptyState.hidden = true;
       els.filterChip.hidden = true;
-      els.notesLegend.hidden = true;
     }
   }
 
   function setTab(tab) {
-    const next = tab === 'stock' ? 'stock' : 'notes';
+    const next = ['stock', 'shopping', 'ai'].includes(tab) ? tab : 'notes';
     if (state.tab === next) return;
     state.tab = next;
     closeColorPopover();
     syncTabUI();
     if (next === 'stock') renderStock();
-    else renderNotes({ keepScroll: true });
+    else if (next === 'shopping') {
+      renderShopping();
+      refreshShoppingFromStore();
+    } else if (next === 'ai') {
+      renderAi();
+      refreshAiFromStore();
+    } else renderNotes({ keepScroll: true });
+  }
+
+  async function refreshAiFromStore() {
+    try {
+      const st = await api.getState();
+      state.aiTasks = Array.isArray(st && st.aiTasks) ? st.aiTasks : [];
+      renderAi();
+    } catch (_) { /* ignore */ }
   }
 
   function nudgeStockAdd() {
@@ -2831,6 +3146,62 @@
       if (row) startStockRename(row.dataset.stockId);
     });
 
+    // AI task backlog
+    els.tabAi.addEventListener('click', () => setTab('ai'));
+    els.aiAddBtn.addEventListener('click', handleAiAdd);
+    els.aiInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        handleAiAdd();
+      }
+    });
+    els.aiList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ai-action]');
+      if (!btn) return;
+      const row = btn.closest('[data-ai-id]');
+      if (row && btn.dataset.aiAction === 'remove') handleAiRemove(row.dataset.aiId);
+    });
+
+    // shopping list
+    els.tabShopping.addEventListener('click', () => setTab('shopping'));
+    els.shoppingAddBtn.addEventListener('click', handleShoppingAdd);
+    els.shoppingInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        handleShoppingAdd();
+      }
+    });
+    els.shoppingList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-shopping-action]');
+      if (!btn) return;
+      const row = btn.closest('[data-shopping-id]');
+      if (!row) return;
+      if (btn.dataset.shoppingAction === 'remove') handleShoppingRemove(row.dataset.shoppingId);
+    });
+    els.btnSendShopping.addEventListener('click', handleSendShopping);
+    els.btnMailSave.addEventListener('click', handleMailSave);
+    els.btnMailTest.addEventListener('click', handleMailTest);
+    els.btnMailClear.addEventListener('click', async () => {
+      try { await api.mailConfigClear(); } catch (_) { /* ignore */ }
+      state.mailConfig = { configured: false };
+      els.mailFrom.value = '';
+      els.mailTo.value = '';
+      els.mailHost.value = '';
+      els.mailPort.value = '';
+      els.mailPassword.value = '';
+      els.mailStatus.textContent = '邮箱配置已清除。';
+      renderShopping();
+      showToast('邮箱配置已清除', 'info');
+    });
+    els.mailFrom.addEventListener('input', () => {
+      if (els.mailDetectedHint) {
+        const at = els.mailFrom.value.trim().toLowerCase().split('@')[1];
+        els.mailDetectedHint.textContent = at ? '按 ' + at + ' 自动识别' : '按邮箱自动识别';
+      }
+    });
+
     // settings
     els.skinGrid.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-skin]');
@@ -3252,6 +3623,8 @@
     if (!next) return;
     state.notes = Array.isArray(next.notes) ? next.notes : [];
     state.inventory = Array.isArray(next.inventory) ? next.inventory : [];
+    state.shoppingList = Array.isArray(next.shoppingList) ? next.shoppingList : [];
+    state.aiTasks = Array.isArray(next.aiTasks) ? next.aiTasks : [];
     state.settings = Object.assign({}, state.settings, next.settings || {});
     state.lastBriefDate = next.lastBriefDate || '';
     applyAppearance();
@@ -3261,6 +3634,8 @@
     renderCalendar();
     renderNotes({ keepScroll: true });
     renderStock({ keepScroll: true });
+    renderShopping();
+    renderAi();
     showToast('另一台电脑更新了内容，已自动同步', 'info', { duration: 2200 });
   }
 
@@ -3270,6 +3645,8 @@
     state.settings = Object.assign({}, DEFAULT_SETTINGS, data && data.settings ? data.settings : {});
     state.notes = data && Array.isArray(data.notes) ? data.notes : [];
     state.inventory = data && Array.isArray(data.inventory) ? data.inventory : [];
+    state.shoppingList = data && Array.isArray(data.shoppingList) ? data.shoppingList : [];
+    state.aiTasks = data && Array.isArray(data.aiTasks) ? data.aiTasks : [];
     state.tab = 'notes';
     state.calMode = state.settings.calMode === 'cn' ? 'cn' : 'jp';
     // Use the main process clock (tests may pin it with HIBI_TEST_NOW).
@@ -3300,6 +3677,9 @@
     renderCalendar();
     renderNotes();
     renderStock();
+    renderShopping();
+    renderAi();
+    refreshMailConfig();
     startDockTimers();
 
     api.voiceStatus().then((st) => {
